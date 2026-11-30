@@ -18,6 +18,9 @@ fi
 echo "==> mise install"
 "$MISE" trust --all --yes "$HOME/.config/mise/config.toml" >/dev/null 2>&1 || true
 "$MISE" install --yes
+# Unngå proxy.golang.org sin videresending til storage.googleapis.com,
+# som kan ha en TLS-inspeksjons-CA byggesandkassen ikke stoler på.
+GOPROXY=direct "$MISE" install --yes --force 'go:github.com/ankitpokhrel/jira-cli/cmd/jira@main'
 "$MISE" reshim
 
 # Bash leser /etc/sandbox-persistent.sh for alle skall (også ikke-interaktive via
