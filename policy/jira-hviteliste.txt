@@ -1,0 +1,17 @@
+# Hviteliste for kall mot Jira Cloud fra sandkassene (gjelder globalt).
+#
+# Jira-tokenet legges på av sbx-proxyen bare for api.atlassian.com (se
+# sbx-jira-secret). For hver [vert] under blokkeres ALLE kall (også lesing:
+# GET, HEAD, OPTIONS) som ikke står i lista.
+#
+# Etter endringer: kjør `sbx-jira-policy` (gjelder umiddelbart, uten nytt bygg).
+# Blokkerte kall vises i `sbx policy log`.
+#
+# Format og sti-mønstre som i github-hviteliste.txt. Første * etter /ex/jira
+# er cloudId for Jira-nettstedet.
+
+[api.atlassian.com]
+GET /ex/jira/*/rest/api/3/myself                # jira me
+GET /ex/jira/*/rest/api/3/search/jql            # søke: jira issue list
+GET /ex/jira/*/rest/api/3/issue/*               # lese: jira issue view
+POST /ex/jira/*/rest/api/2/issue/*/comment      # kommentere: jira issue comment add

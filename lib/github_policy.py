@@ -31,7 +31,7 @@ def info(melding):
     print(f"\033[1;34m==>\033[0m {melding}", file=sys.stderr)
 
 
-def les_hviteliste(fil):
+def les_hviteliste(fil, tillatte_metoder=SKRIVEMETODER):
     """Returnerer {vert: {metode: [segmentliste, ...]}}."""
     verter = {}
     vert = None
@@ -41,7 +41,7 @@ def les_hviteliste(fil):
             continue
         if linje.startswith("[") and linje.endswith("]"):
             vert = linje[1:-1].strip().lower()
-            verter.setdefault(vert, {m: [] for m in SKRIVEMETODER})
+            verter.setdefault(vert, {m: [] for m in tillatte_metoder})
             continue
         if vert is None:
             feil(f"{fil}:{nr}: regel før første [vert]")
@@ -50,8 +50,10 @@ def les_hviteliste(fil):
             feil(f"{fil}:{nr}: forventet 'METODE /sti', fikk '{linje}'")
         metoder, sti = deler[0].upper().split(","), deler[1].lower()
         for m in metoder:
-            if m not in SKRIVEMETODER:
-                feil(f"{fil}:{nr}: ukjent skrivemetode '{m}' (lesing er alltid tillatt)")
+            if m not in tillatte_metoder:
+                if tillatte_metoder == SKRIVEMETODER:
+                    feil(f"{fil}:{nr}: ukjent skrivemetode '{m}' (lesing er alltid tillatt)")
+                feil(f"{fil}:{nr}: ukjent metode '{m}' (tillatt: {', '.join(tillatte_metoder)})")
         if not sti.startswith("/") or sti == "/":
             feil(f"{fil}:{nr}: stien må starte med / og ha minst ett segment")
         segmenter = sti[1:].split("/")
@@ -187,12 +189,12 @@ def deny_stier_rot(rot):
     return ([] if rot.terminal else ["/"]) + deny_stier(rot)
 
 
-def ønskede_regler(verter):
+def ønskede_regler(verter, tillatte_metoder=SKRIVEMETODER):
     """Returnerer mengde av (vert, metoder, sti), der metoder er kommaseparert."""
     regler = set()
     for vert, per_metode in verter.items():
         stier_per_metode = {}
-        for metode in SKRIVEMETODER:
+        for metode in tillatte_metoder:
             rot = Node()
             for segmenter in per_metode[metode]:
                 sett_inn(rot, segmenter)
@@ -200,7 +202,7 @@ def ønskede_regler(verter):
             stier_per_metode[metode] = list(dict.fromkeys(deny_stier_rot(rot)))
         # Slå sammen metoder som skal ha akkurat samme regler
         grupper = {}
-        for metode in SKRIVEMETODER:
+        for metode in tillatte_metoder:
             grupper.setdefault(tuple(stier_per_metode[metode]), []).append(metode)
         for stier, metoder in grupper.items():
             for sti in stier:
@@ -216,8 +218,8 @@ def er_github(vert):
     return vert == "github.com" or vert.endswith(".github.com")
 
 
-def eksisterende_regler(sandkasse):
-    """Styrte regler: HTTP-deny for github.com/*.github.com i valgt scope."""
+def eksisterende_regler(sandkasse, styrt=er_github, tillatte_metoder=SKRIVEMETODER, ikke_styrt=IKKE_STYRT):
+    """Styrte regler: HTTP-deny for verter der styrt(vert) er sann, i valgt scope."""
     args = ["policy", "ls", "--json"] + ([sandkasse] if sandkasse else [])
     data = json.loads(sbx(*args).stdout)
     scope = f"sandbox:{sandkasse}" if sandkasse else "global"
@@ -229,28 +231,25 @@ def eksisterende_regler(sandkasse):
         if len(mål) != 1 or r.get("queries"):
             continue
         vert, sti = mål[0]["host"].lower(), mål[0]["path"]
-        if not er_github(vert) or (vert, sti) in IKKE_STYRT:
+        if not styrt(vert) or (vert, sti) in ikke_styrt:
             continue
-        metoder = ",".join(m for m in SKRIVEMETODER if m in r.get("methods", []))
+        metoder = ",".join(m for m in tillatte_metoder if m in r.get("methods", []))
         regler.setdefault((vert, metoder, sti), []).append(r["id"])
     return regler
 
 
-def main():
-    p = argparse.ArgumentParser(
-        prog="sbx-github-policy",
-        description="Synkroniserer hvitelisten for skrivekall mot GitHub til sbx policy (deny-regler).",
-    )
-    p.add_argument("--fil", type=Path, default=STANDARD_FIL, help=f"hviteliste (standard: {STANDARD_FIL.relative_to(SBX_DIR)})")
+def synkroniser(prog, beskrivelse, navn, standard_fil, tillatte_metoder, styrt, ikke_styrt=frozenset(), fjern_hjelp="fjern alle styrte regler"):
+    p = argparse.ArgumentParser(prog=prog, description=beskrivelse)
+    p.add_argument("--fil", type=Path, default=standard_fil, help=f"hviteliste (standard: {standard_fil.relative_to(SBX_DIR)})")
     p.add_argument("--vis", action="store_true", help="vis endringene uten å gjøre dem")
-    p.add_argument("--fjern", action="store_true", help="fjern alle styrte regler (åpner for alle skrivekall igjen)")
+    p.add_argument("--fjern", action="store_true", help=fjern_hjelp)
     p.add_argument("--sandbox", metavar="NAVN", help="legg reglene på én sandkasse i stedet for globalt (for testing)")
     a = p.parse_args()
 
     if not a.fil.is_file():
         feil(f"fant ikke {a.fil}")
-    ønsket = set() if a.fjern else ønskede_regler(les_hviteliste(a.fil))
-    finnes = eksisterende_regler(a.sandbox)
+    ønsket = set() if a.fjern else ønskede_regler(les_hviteliste(a.fil, tillatte_metoder), tillatte_metoder)
+    finnes = eksisterende_regler(a.sandbox, styrt, tillatte_metoder, ikke_styrt)
 
     fjern = [(r, i) for r, ider in finnes.items() for i in (ider if r not in ønsket else ider[1:])]
     legg_til = sorted(ønsket - finnes.keys())
@@ -274,7 +273,20 @@ def main():
         r = sbx("policy", "deny", "network", *scope, vert, "--method", metoder, "--path", sti, sjekk=False)
         if r.returncode != 0:
             feil(f"klarte ikke å legge til {metoder} {vert}{sti}: {r.stderr.strip()}")
-    info(f"GitHub-policy {hvor}: {len(ønsket)} deny-regler ({len(legg_til)} nye, {len(fjern)} fjernet)")
+    info(f"{navn}-policy {hvor}: {len(ønsket)} deny-regler ({len(legg_til)} nye, {len(fjern)} fjernet)")
+
+
+def main():
+    synkroniser(
+        prog="sbx-github-policy",
+        beskrivelse="Synkroniserer hvitelisten for skrivekall mot GitHub til sbx policy (deny-regler).",
+        navn="GitHub",
+        standard_fil=STANDARD_FIL,
+        tillatte_metoder=SKRIVEMETODER,
+        styrt=er_github,
+        ikke_styrt=IKKE_STYRT,
+        fjern_hjelp="fjern alle styrte regler (åpner for alle skrivekall igjen)",
+    )
 
 
 if __name__ == "__main__":

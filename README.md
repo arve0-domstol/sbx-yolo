@@ -57,6 +57,44 @@ Bygg base-template-en:
 sbx-bygg-base
 ```
 
+### JiraCLI
+
+Base-template-en installerer [JiraCLI](https://github.com/ankitpokhrel/jira-cli)
+ved å kompilere `main` med Go, også på Linux ARM64. Den oppdateres når
+mise-steget kjøres; et inkrementelt bygg uten endringer kjører ikke steget på nytt.
+JiraCLI og Go-avhengighetene hentes direkte fra kilde-repoene for å unngå
+TLS-problemer med `storage.googleapis.com`; Go sin checksumkontroll slås ikke av.
+
+Jira settes opp av `sbx-bygg-base` ut fra `JIRA_SITE`, `JIRA_LOGIN` og
+`JIRA_PROJECT` i [config.env](config.env) (tom `JIRA_SITE` slår det av):
+
+- [init/jira.sh](init/jira.sh) skriver `~/.config/.jira/.config.yml` i sandkassen
+  (tilsvarer `jira init`), så `jira` virker uten oppsett.
+- [hooks/30-jira.sh](hooks/30-jira.sh) spør etter API-token (skjult) hvis det
+  ikke er lagret. Det lagres på verten som custom secret for `api.atlassian.com`;
+  sandkassen ser bare en stub, og proxyen bytter den ut. Kjør
+  `sbx-jira-secret` for å bytte token (f.eks. når det utløper).
+- [hooks/20-policy.sh](hooks/20-policy.sh) kjører `sbx-jira-policy`, som blokkerer
+  alle kall mot `api.atlassian.com` utenom [policy/jira-hviteliste.txt](policy/jira-hviteliste.txt):
+  søke (`jira issue list`), lese (`jira issue view`), kommentere
+  (`jira issue comment add`) og `jira me`. Endringer i lista gjelder etter
+  `sbx-jira-policy`, uten nytt bygg.
+
+```sh
+sbx-jira-secret          # lagre/bytt Jira-token (spør skjult, sjekkes mot Jira først)
+sbx-jira-policy --vis    # vis endringer i Jira-policyen uten å gjøre dem
+```
+
+Lag tokenet i [webgrensesnittet](https://id.atlassian.com/manage-profile/security/api-tokens)
+med «Create API token with scopes», appen Jira og scopene `read:jira-work` og
+`write:jira-work`. Atlassian har ikke API for å opprette token. Skrivescopet gir
+også mulighet til å opprette, endre og slette saker; det er policyen som
+begrenser agenten til kommentarer. Se [SIKKERHET.md](SIKKERHET.md).
+
+Token med scopes må brukes mot `api.atlassian.com/ex/jira/<cloudId>`, ikke
+`<site>.atlassian.net`, derfor peker `server` i konfigen dit og `browse_server`
+til nettstedet.
+
 ## Bruk
 
 ### `sbx-shell`, `sbx-copilot` og `sbx-vscode` – fish, copilot eller vscode i sandkassen for et git-repo

@@ -23,6 +23,7 @@ Bruker du ikke fish, legg til i PATH:  export PATH="$SBX_DIR/bin:\$PATH"
 Neste steg:
   sbx secret set github     # GitHub-token (se README)
   sbx-github-policy         # begrens skrivekall mot GitHub (policy/github-hviteliste.txt)
+  sbx-jira-secret           # Jira-token (spørres også om av sbx-bygg-base)
   sbx-bygg-base             # bygg base-template
   sbx-copilot <katalog>     # start copilot i en sandkasse
   sbx-shell <katalog>       # fish i samme sandkasse

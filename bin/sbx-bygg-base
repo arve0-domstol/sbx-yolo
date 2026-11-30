@@ -4,6 +4,8 @@
 set -euo pipefail
 # shellcheck source=../lib/felles.sh
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/felles.sh"
+# shellcheck source=../lib/jira.sh
+source "$SBX_DIR/lib/jira.sh"
 
 bruk() {
   cat <<EOF2
@@ -12,7 +14,7 @@ Bruk: sbx-bygg-base [--full] [--tving] [--behold] [--ingen-hooks]
 Bygger template-en $SBX_BASE_REPO:<dato> og $SBX_BASE_REPO:latest for agenten $SBX_AGENT.
 
 Bygget er inkrementelt: det starter fra $SBX_BASE_REPO:latest og kjører bare stegene
-(root, mise, dotfiles, hooks 50–99) som er endret siden sist, pluss alle steg etter
+(root, mise, dotfiles, jira, hooks 50–99) som er endret siden sist, pluss alle steg etter
 det første endrede. Sjekksummene ligger i $STEG_FIL i template-en.
 Det bygges fra bunnen av når root-steget er endret, en hook er fjernet, agenten er
 byttet, latest mangler eller siste fulle bygg er eldre enn $SBX_FULLT_BYGG_DAGER dager.
@@ -114,6 +116,9 @@ legg_til_steg mise "$(filer_sum "$SBX_DIR/init/mise.sh" "$SBX_DIR/init/files/.co
 DOTFILER=()
 while IFS= read -r f; do DOTFILER+=("$f"); done < <(find "$SBX_DIR/init/files" -type f | LC_ALL=C sort)
 legg_til_steg dotfiles "$({ filer_sum "$SBX_DIR/init/dotfiles.sh" "${DOTFILER[@]}"; printf '%s\n%s\n' "${GIT_USER_NAME:-}" "${GIT_USER_EMAIL:-}"; } | sjekksum)"
+JIRA_API_TOKEN_STUB=""
+[ -z "${JIRA_SITE:-}" ] || JIRA_API_TOKEN_STUB="$(jira_api_token_stub)"
+legg_til_steg jira "$({ filer_sum "$SBX_DIR/init/jira.sh"; printf '%s\n' "${JIRA_SITE:-}" "${JIRA_LOGIN:-}" "${JIRA_PROJECT:-}" "$JIRA_API_TOKEN_STUB"; } | sjekksum)"
 if [ $HOOKS -eq 1 ]; then
   while IFS= read -r hook; do
     legg_til_steg "hook:$(basename "$hook")" "$(hook_sum "$hook")"
@@ -246,6 +251,14 @@ kjor_steg() {
         -e "GIT_USER_NAME=${GIT_USER_NAME:-}" \
         -e "GIT_USER_EMAIL=${GIT_USER_EMAIL:-}" \
         "$B" bash /tmp/init/dotfiles.sh ;;
+    jira)
+      info "Steg jira: init/jira.sh som standardbruker"
+      sbx exec \
+        -e "JIRA_SITE=${JIRA_SITE:-}" \
+        -e "JIRA_LOGIN=${JIRA_LOGIN:-}" \
+        -e "JIRA_PROJECT=${JIRA_PROJECT:-}" \
+        -e "JIRA_API_TOKEN_STUB=$JIRA_API_TOKEN_STUB" \
+        "$B" bash /tmp/init/jira.sh ;;
     hook:*)
       info "Steg ${1}"
       bash "$SBX_DIR/hooks/${1#hook:}" ;;

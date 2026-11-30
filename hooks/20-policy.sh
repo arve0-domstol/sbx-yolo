@@ -3,8 +3,11 @@
 # finnes de allerede, rapporterer sbx "Already covered".
 set -euo pipefail
 
-# Legg GitHub-begrensningene på plass før nettverk åpnes.
+# Legg GitHub- og Jira-begrensningene på plass før nettverk åpnes.
 "$SBX_DIR/bin/sbx-github-policy"
+if [ -n "${JIRA_SITE:-}" ]; then
+  "$SBX_DIR/bin/sbx-jira-policy"
+fi
 
 # Push er tillatt i hvitelisten; sbx-copilot/sbx-shell --ingen-push blokkerer per sandkasse.
 # En global deny-regel kan ikke overstyres per sandkasse, så den er av som standard.

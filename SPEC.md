@@ -57,17 +57,23 @@ sbx/
 │   ├── sbx-copilot          # copilot i sandkasse for en git-katalog (oppretter ved behov)
 │   ├── sbx-shell            # fish/kommando i samme sandkasse
 │   ├── sbx-github-policy    # synkroniserer policy/github-hviteliste.txt til sbx policy
+│   ├── sbx-jira-policy      # synkroniserer policy/jira-hviteliste.txt til sbx policy
+│   ├── sbx-jira-secret      # lagrer Jira-token som custom secret (spør skjult)
 │   └── sbx-vscode           # VS Code (Remote - SSH) mot samme sandkasse
 ├── policy/
-│   └── github-hviteliste.txt  # tillatte skrivekall mot GitHub
+│   ├── github-hviteliste.txt  # tillatte skrivekall mot GitHub
+│   └── jira-hviteliste.txt    # tillatte kall (også lesing) mot api.atlassian.com
 ├── lib/
 │   ├── felles.sh            # laster config.env (+ config.local.env), mise-verktøy og hjelpefunksjoner
-│   ├── github_policy.py     # implementasjonen av sbx-github-policy
+│   ├── github_policy.py     # implementasjonen av sbx-github-policy (og felles synkronisering)
+│   ├── jira_policy.py       # implementasjonen av sbx-jira-policy
+│   ├── jira.sh              # Jira-konstanter: stub/plassholder for Basic-auth via proxyen
 │   └── sandkasse.sh         # felles argumenter, navngiving og oppretting
 ├── init/                    # kopieres inn i sandkassen og kjøres der
 │   ├── root.sh              # kjøres som root: apt, fish, chsh
 │   ├── mise.sh              # kjøres som agent-bruker: mise, mise install
 │   ├── dotfiles.sh          # kjøres som agent-bruker: dotfiles, git-konfig
+│   ├── jira.sh              # kjøres som agent-bruker: JiraCLI-konfig (tilsvarer jira init)
 │   └── files/               # filer som legges i $HOME
 │       ├── .config/mise/config.toml       - standardverktøy som skal installeres globalt
 │       ├── .config/fish/config.fish       - sandkasse-variant av lokal konfigurasjon
@@ -77,6 +83,7 @@ sbx/
 ├── hooks/                   # kjøres på VERTEN under sbx-bygg-base, i alfabetisk rekkefølge
 │   ├── 10-skills.sh         #   00–49: før init-scriptene
 │   ├── 20-policy.sh
+│   ├── 30-jira.sh           #   spør etter Jira-token hvis det mangler
 │   ├── 60-vscode.sh         #   50–99: etter init-scriptene; VS Code Server for vertens VS Code-versjon
 │   └── 90-ekstra.sh         #   vilkårlige `sbx exec`/`sbx cp`
 ├── fish/

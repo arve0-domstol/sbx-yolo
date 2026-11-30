@@ -23,6 +23,8 @@ Gå derfor ut fra at agenten **kan gjøre alt den har tilgang til**, og begrens 
 | Secrets | GitHub-tokenet ligger på verten og legges på av proxyen. Det finnes ikke i sandkassen og kan ikke kopieres ut. |
 | Nettverkspolicy | TCP til alle verter er tillatt, med mindre en eksplisitt deny-regel eller overordnet policy blokkerer det. |
 | GitHub-hviteliste | Skrivekall mot GitHub er begrenset til [policy/github-hviteliste.txt](policy/github-hviteliste.txt): fetch/push, lage PR, kommentere, GraphQL. |
+| Jira-token | Ligger på verten som custom secret for `api.atlassian.com`. Sandkassen har bare en stub som proxyen bytter ut. |
+| Jira-hviteliste | Alle kall mot `api.atlassian.com` (også lesing) er blokkert utenom [policy/jira-hviteliste.txt](policy/jira-hviteliste.txt): søke, lese og kommentere saker. |
 
 ## Hva som *ikke* er beskyttet
 
@@ -82,6 +84,17 @@ Bruk `--mount` bare for repo og oppgaver du stoler på, og se over endringene f�
 noe på verten. Med privat klone (standard) er `.git/` på verten urørt, men filer som
 `mise.toml` og `.envrc` blir med når du sjekker ut agentens commits. Se over diffen først.
 
+### 6. Jira
+
+- Tokenet har `write:jira-work`, som også kan opprette, endre og slette saker.
+  Det er bare policyen som begrenser agenten til kommentarer, med samme forbehold
+  som i punkt 4 om trafikk proxyen ikke kontrollerer.
+- `GET /issue/*` treffer også andre enkeltsegmenter under `/issue`, f.eks.
+  `/issue/picker`. Det er lesing innenfor tokenets tilgang.
+- Kommentarer kan brukes til å lekke data til alle som kan lese saken.
+- Custom secrets i sbx er eksperimentelle. Sjekk `sbx policy log` og
+  `sbx-jira-policy --vis` etter oppgraderinger av sbx.
+
 ## Anbefalinger
 
 ### GitHub-token
@@ -125,6 +138,8 @@ rettighetene kan heller ikke GraphQL gjøre mer enn hvitelisten i praksis åpner
 
 - [ ] Fin-granulert PAT uten Workflows/Administration, lagt inn med `sbx secret set github`
 - [ ] `sbx-github-policy` kjørt (og `--vis` viser ingen endringer)
+- [ ] Jira-token med scopes (`read:jira-work`, `write:jira-work`) og kort levetid, lagret med `sbx-jira-secret`
+- [ ] `sbx-jira-policy --vis` viser ingen endringer
 - [ ] Ruleset på `main` i repoene agenten jobber i
 - [ ] Produksjons-secrets bak Environments med godkjenning
 - [ ] Sandkasser opprettet uten `--mount` med mindre det er et bevisst valg
