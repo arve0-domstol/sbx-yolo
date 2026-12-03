@@ -8,10 +8,13 @@
 # Blokkerte kall vises i `sbx policy log`.
 #
 # Format og sti-mønstre som i github-hviteliste.txt. Første * etter /ex/jira
-# er cloudId for Jira-nettstedet.
+# er cloudId for Jira-nettstedet. PUT .../issue/archive og .../issue/unarchive
+# (masse-arkivering) blokkeres alltid i lib/jira_policy.py, selv om de treffer
+# .../issue/*.
 
 [api.atlassian.com]
 GET /ex/jira/*/rest/api/3/myself                # jira me
 GET /ex/jira/*/rest/api/3/search/jql            # søke: jira issue list
 GET /ex/jira/*/rest/api/3/issue/*               # lese: jira issue view
 POST /ex/jira/*/rest/api/2/issue/*/comment      # kommentere: jira issue comment add
+PUT /ex/jira/*/rest/api/2/issue/*               # endre felter: jira issue edit (ikke -a, assignee)

@@ -77,7 +77,8 @@ Jira settes opp av `sbx-bygg-base` ut fra `JIRA_SITE`, `JIRA_LOGIN` og
 - [hooks/20-policy.sh](hooks/20-policy.sh) kjører `sbx-jira-policy`, som blokkerer
   alle kall mot `api.atlassian.com` utenom [policy/jira-hviteliste.txt](policy/jira-hviteliste.txt):
   søke (`jira issue list`), lese (`jira issue view`), kommentere
-  (`jira issue comment add`) og `jira me`. Endringer i lista gjelder etter
+  (`jira issue comment add`), endre felter (`jira issue edit`, men ikke
+  assignee med `-a`) og `jira me`. Endringer i lista gjelder etter
   `sbx-jira-policy`, uten nytt bygg.
 
 ```sh
@@ -89,7 +90,7 @@ Lag tokenet i [webgrensesnittet](https://id.atlassian.com/manage-profile/securit
 med «Create API token with scopes», appen Jira og scopene `read:jira-work` og
 `write:jira-work`. Atlassian har ikke API for å opprette token. Skrivescopet gir
 også mulighet til å opprette, endre og slette saker; det er policyen som
-begrenser agenten til kommentarer. Se [SIKKERHET.md](SIKKERHET.md).
+begrenser agenten til kommentarer og endring av eksisterende saker. Se [SIKKERHET.md](SIKKERHET.md).
 
 Token med scopes må brukes mot `api.atlassian.com/ex/jira/<cloudId>`, ikke
 `<site>.atlassian.net`, derfor peker `server` i konfigen dit og `browse_server`

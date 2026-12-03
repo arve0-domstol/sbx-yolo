@@ -24,7 +24,7 @@ Gå derfor ut fra at agenten **kan gjøre alt den har tilgang til**, og begrens 
 | Nettverkspolicy | TCP til alle verter er tillatt, med mindre en eksplisitt deny-regel eller overordnet policy blokkerer det. |
 | GitHub-hviteliste | Skrivekall mot GitHub er begrenset til [policy/github-hviteliste.txt](policy/github-hviteliste.txt): fetch/push, lage PR, kommentere, GraphQL. |
 | Jira-token | Ligger på verten som custom secret for `api.atlassian.com`. Sandkassen har bare en stub som proxyen bytter ut. |
-| Jira-hviteliste | Alle kall mot `api.atlassian.com` (også lesing) er blokkert utenom [policy/jira-hviteliste.txt](policy/jira-hviteliste.txt): søke, lese og kommentere saker. |
+| Jira-hviteliste | Alle kall mot `api.atlassian.com` (også lesing) er blokkert utenom [policy/jira-hviteliste.txt](policy/jira-hviteliste.txt): søke, lese, kommentere og endre saker. |
 
 ## Hva som *ikke* er beskyttet
 
@@ -86,9 +86,13 @@ noe på verten. Med privat klone (standard) er `.git/` på verten urørt, men fi
 
 ### 6. Jira
 
-- Tokenet har `write:jira-work`, som også kan opprette, endre og slette saker.
-  Det er bare policyen som begrenser agenten til kommentarer, med samme forbehold
-  som i punkt 4 om trafikk proxyen ikke kontrollerer.
+- Tokenet har `write:jira-work`, som også kan opprette og slette saker.
+  Det er bare policyen som begrenser agenten til kommentarer og endring av
+  eksisterende saker, med samme forbehold som i punkt 4 om trafikk proxyen ikke
+  kontrollerer.
+- `PUT /issue/*` lar agenten endre alle felter brukeren kan endre, inkludert
+  tittel, beskrivelse, labels, komponenter, versjoner og egendefinerte felter.
+  Masse-arkivering (`/issue/archive`, `/issue/unarchive`) er blokkert.
 - `GET /issue/*` treffer også andre enkeltsegmenter under `/issue`, f.eks.
   `/issue/picker`. Det er lesing innenfor tokenets tilgang.
 - Kommentarer kan brukes til å lekke data til alle som kan lese saken.

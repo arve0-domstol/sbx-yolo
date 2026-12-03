@@ -238,7 +238,7 @@ def eksisterende_regler(sandkasse, styrt=er_github, tillatte_metoder=SKRIVEMETOD
     return regler
 
 
-def synkroniser(prog, beskrivelse, navn, standard_fil, tillatte_metoder, styrt, ikke_styrt=frozenset(), fjern_hjelp="fjern alle styrte regler"):
+def synkroniser(prog, beskrivelse, navn, standard_fil, tillatte_metoder, styrt, ikke_styrt=frozenset(), fjern_hjelp="fjern alle styrte regler", ekstra_deny=frozenset()):
     p = argparse.ArgumentParser(prog=prog, description=beskrivelse)
     p.add_argument("--fil", type=Path, default=standard_fil, help=f"hviteliste (standard: {standard_fil.relative_to(SBX_DIR)})")
     p.add_argument("--vis", action="store_true", help="vis endringene uten å gjøre dem")
@@ -248,7 +248,7 @@ def synkroniser(prog, beskrivelse, navn, standard_fil, tillatte_metoder, styrt, 
 
     if not a.fil.is_file():
         feil(f"fant ikke {a.fil}")
-    ønsket = set() if a.fjern else ønskede_regler(les_hviteliste(a.fil, tillatte_metoder), tillatte_metoder)
+    ønsket = set() if a.fjern else ønskede_regler(les_hviteliste(a.fil, tillatte_metoder), tillatte_metoder) | set(ekstra_deny)
     finnes = eksisterende_regler(a.sandbox, styrt, tillatte_metoder, ikke_styrt)
 
     fjern = [(r, i) for r, ider in finnes.items() for i in (ider if r not in ønsket else ider[1:])]
