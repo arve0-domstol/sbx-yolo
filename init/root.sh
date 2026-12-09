@@ -17,6 +17,8 @@ PACKAGES=(
   zip
   less
   ca-certificates
+  ca-certificates-java
+  default-jre-headless
   build-essential
 )
 # shellcheck disable=SC2206
@@ -32,6 +34,8 @@ fi
 apt-get update
 apt-get install -y --no-install-recommends "${PACKAGES[@]}"
 dpkg --configure -a
+update-ca-certificates --fresh
+test -s /etc/ssl/certs/java/cacerts
 
 # Debian kaller binæren fdfind
 if command -v fdfind >/dev/null && [ ! -e /usr/local/bin/fd ]; then

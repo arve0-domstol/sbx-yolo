@@ -215,6 +215,10 @@ endret siden sist, og alle steg etter det første endrede:
 |------------|-------------|
 | `root`     | [init/root.sh](init/root.sh) og `SBX_APT_EXTRA` |
 | `mise`     | [init/mise.sh](init/mise.sh) og [mise-konfigen](init/files/.config/mise/config.toml) |
+
+Mise-oppgaver bruker sandkassens Java-truststore, som vedlikeholdes av
+`ca-certificates-java`. Dermed kan også JDK-er installert av mise stole på
+proxyens CA når den er registrert i sandkassens systemlager.
 | `dotfiles` | [init/dotfiles.sh](init/dotfiles.sh), alt i [init/files/](init/files/), `GIT_USER_NAME` og `GIT_USER_EMAIL` |
 | `jira`     | [init/jira.sh](init/jira.sh), `JIRA_SITE`, `JIRA_LOGIN`, `JIRA_PROJECT` og token-stuben |
 | `pi`       | [init/pi.sh](init/pi.sh), `PI_LLAMA_URL` og `PI_MODEL` |

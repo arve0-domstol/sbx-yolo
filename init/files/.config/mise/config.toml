@@ -8,6 +8,10 @@ java = "17"
 node = "lts"                      # pi (init/pi.sh) krever Node.js 22.19 eller nyere
 python = "latest"
 
+[env]
+# Bruk sandkassens system-CA-er også med JDK-er installert av mise.
+JDK_JAVA_OPTIONS = "{{ get_env(name='JDK_JAVA_OPTIONS', default='') }} -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts"
+
 [settings]
 # I sandkassen er det trygt å stole på alle mise.toml-filer, slik at
 # prosjektkonfig fungerer uten spørsmål.
