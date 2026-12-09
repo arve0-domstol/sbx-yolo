@@ -37,12 +37,19 @@ Bruker du ikke fish, legg `bin/` i `PATH` selv:
 export PATH="$HOME/git/sbx-yolo/bin:$PATH"
 ```
 
-Lagre GitHub-token som secret på verten (tokenet havner aldri i sandkassen):
+Første gang `sbx-bygg-base` kjøres uten en global GitHub-secret, gjenbruker den
+automatisk det aktive `gh`-tokenet for `github.com` hvis du er innlogget.
+En eksisterende GitHub-secret beholdes. Tokenet lagres på verten og havner
+ikke i sandkassen.
+
+Vil du heller bruke en fin-granulert PAT med mindre tilgang, eller har du ikke
+en aktiv `gh`-innlogging, kan du sette secreten selv:
 
 ```sh
-sbx secret set github                              # lim inn fin-granulert PAT (anbefalt, se SIKKERHET.md)
-sbx secret set github --command 'gh auth token'    # eller: gjenbruk gh på verten (mye bredere tilgang)
+sbx secret set github
 ```
+
+Et `gh`-token kan ha bredere tilgang enn nødvendig; se [SIKKERHET.md](SIKKERHET.md).
 
 Begrens hvilke skrivekall sandkassene kan gjøre mot GitHub (se
 [GitHub-hviteliste](#sbx-github-policy--hviteliste-for-skrivekall-mot-github)):
@@ -56,6 +63,16 @@ Bygg base-template-en:
 ```sh
 sbx-bygg-base
 ```
+
+### GitHub Packages (Gradle)
+
+Kjør `mise build` som vanlig i nye sandkasser. `sbx-bygg-base` gjenbruker
+det aktive `gh`-tokenet hvis det har `read:packages`. Ellers spør den etter
+et klassisk PAT med `read:packages` (Enter hopper over). Tokenet blir på verten
+og må ha tilgang til pakkene, inkludert SSO-godkjenning der det kreves.
+
+Får du `401` i en eldre sandkasse, fjern en eventuell gammel `GITHUB_TOKEN`
+fra `~/.gradle/gradle.properties` og opprett sandkassen fra den oppdaterte basen.
 
 ### JiraCLI
 

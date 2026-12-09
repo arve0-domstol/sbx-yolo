@@ -1,0 +1,11 @@
+def placeholder = System.getenv('SBX_GITHUB_PACKAGES_BASIC_PLACEHOLDER')
+if (placeholder) {
+    // Basic encodes "token:" in its own six-byte block, leaving the encoded
+    // password as a literal suffix that the proxy can replace.
+    def password = new String(placeholder.decodeBase64(), 'US-ASCII')
+    gradle.beforeProject { project ->
+        if (!project.hasProperty('GITHUB_TOKEN')) {
+            project.ext.set('GITHUB_TOKEN', password)
+        }
+    }
+}

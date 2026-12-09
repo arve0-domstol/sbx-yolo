@@ -21,10 +21,10 @@ Ferdig. Åpne et nytt fish-skall (eller: source $FISH_CONF/sbx.fish).
 Bruker du ikke fish, legg til i PATH:  export PATH="$SBX_DIR/bin:\$PATH"
 
 Neste steg:
-  sbx secret set github     # GitHub-token (se README)
+  sbx secret set github     # valgfritt: eget token i stedet for aktiv gh-innlogging
   sbx-github-policy         # begrens skrivekall mot GitHub (policy/github-hviteliste.txt)
   sbx-jira-secret           # Jira-token (spørres også om av sbx-bygg-base)
-  sbx-bygg-base             # bygg base-template
+  sbx-bygg-base             # bygg base-template og sett opp GitHub Packages
   sbx-copilot <katalog>     # start copilot i en sandkasse
   sbx-shell <katalog>       # fish i samme sandkasse
   sbx-pi <katalog>          # pi (llama.cpp) i samme sandkasse
