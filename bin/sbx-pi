@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Start pi-agenten i sandkassen for en git-katalog (samme sandkasse som sbx-copilot).
+set -euo pipefail
+LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
+# shellcheck source=../lib/felles.sh
+source "$LIB/felles.sh"
+# shellcheck source=../lib/sandkasse.sh
+source "$LIB/sandkasse.sh"
+
+bruk() {
+  cat <<HJELP
+Bruk: sbx-pi [katalog] [flagg] [-- pi-argumenter]
+
+Starter pi i sandkassen for git-repoet i <katalog> (standard: gjeldende katalog),
+i workspace-katalogen. Standardmodell er ${PI_MODEL:-?} fra llama.cpp på
+${PI_LLAMA_URL:-?} (satt i base av init/pi.sh). Sandkassen opprettes fra
+$SBX_BASE_REPO:latest hvis den ikke finnes. Samme sandkasse som sbx-copilot og
+sbx-shell bruker.
+
+$(felles_flagg_hjelp)
+HJELP
+}
+
+les_argumenter "$@"
+sikre_sandkasse
+
+EXEC_ARGS=(-i "${AGENT_ENV[@]}")
+[ -t 0 ] && [ -t 1 ] && EXEC_ARGS+=(-t)
+# Via fish, så PATH (mise-shims for node, ~/.local/bin) blir som i sbx-shell.
+# "--" hindrer at fish tolker pi-argumentene som egne flagg.
+# Sandkasser fra en base før pi-steget mangler pi.
+exec sbx exec "${EXEC_ARGS[@]}" "$NAVN" fish -c "
+  if not command -q pi
+    echo 'feil: pi finnes ikke i $NAVN, som er laget fra en eldre base uten pi.' >&2
+    echo 'Bygg base (sbx-bygg-base) og opprett sandkassen på nytt: sbx rm $NAVN' >&2
+    exit 127
+  end
+  exec pi \$argv" -- "${EKSTRA_ARGS[@]}"

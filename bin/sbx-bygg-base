@@ -14,7 +14,7 @@ Bruk: sbx-bygg-base [--full] [--tving] [--behold] [--ingen-hooks]
 Bygger template-en $SBX_BASE_REPO:<dato> og $SBX_BASE_REPO:latest for agenten $SBX_AGENT.
 
 Bygget er inkrementelt: det starter fra $SBX_BASE_REPO:latest og kjører bare stegene
-(root, mise, dotfiles, jira, hooks 50–99) som er endret siden sist, pluss alle steg etter
+(root, mise, dotfiles, jira, pi, hooks 50–99) som er endret siden sist, pluss alle steg etter
 det første endrede. Sjekksummene ligger i $STEG_FIL i template-en.
 Det bygges fra bunnen av når root-steget er endret, en hook er fjernet, agenten er
 byttet, latest mangler eller siste fulle bygg er eldre enn $SBX_FULLT_BYGG_DAGER dager.
@@ -119,6 +119,7 @@ legg_til_steg dotfiles "$({ filer_sum "$SBX_DIR/init/dotfiles.sh" "${DOTFILER[@]
 JIRA_API_TOKEN_STUB=""
 [ -z "${JIRA_SITE:-}" ] || JIRA_API_TOKEN_STUB="$(jira_api_token_stub)"
 legg_til_steg jira "$({ filer_sum "$SBX_DIR/init/jira.sh"; printf '%s\n' "${JIRA_SITE:-}" "${JIRA_LOGIN:-}" "${JIRA_PROJECT:-}" "$JIRA_API_TOKEN_STUB"; } | sjekksum)"
+legg_til_steg pi "$({ filer_sum "$SBX_DIR/init/pi.sh"; printf '%s\n' "${PI_LLAMA_URL:-}" "${PI_MODEL:-}"; } | sjekksum)"
 if [ $HOOKS -eq 1 ]; then
   while IFS= read -r hook; do
     legg_til_steg "hook:$(basename "$hook")" "$(hook_sum "$hook")"
@@ -259,6 +260,12 @@ kjor_steg() {
         -e "JIRA_PROJECT=${JIRA_PROJECT:-}" \
         -e "JIRA_API_TOKEN_STUB=$JIRA_API_TOKEN_STUB" \
         "$B" bash /tmp/init/jira.sh ;;
+    pi)
+      info "Steg pi: init/pi.sh som standardbruker"
+      sbx exec \
+        -e "PI_LLAMA_URL=${PI_LLAMA_URL:-}" \
+        -e "PI_MODEL=${PI_MODEL:-}" \
+        "$B" bash /tmp/init/pi.sh ;;
     hook:*)
       info "Steg ${1}"
       bash "$SBX_DIR/hooks/${1#hook:}" ;;

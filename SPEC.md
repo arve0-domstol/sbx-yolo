@@ -24,6 +24,7 @@ for installasjon og bruk.
                  │ 3. sbx exec -u root … init/root.sh   (apt-pakker, fish)               │
                  │ 4. sbx exec        … init/mise.sh    (mise og verktøy)                │
                  │    sbx exec        … init/dotfiles.sh (dotfiles, global config)       │
+                 │    sbx exec        … init/jira.sh, init/pi.sh (JiraCLI, pi)           │
                  │ 5. hooks/*.sh på verten              (skills, policy, ekstra exec)    │
                  │    (bare endrede steg kjøres; sjekksummer i /etc/sbx-base/steg)       │
                  │ 6. sbx template save sbx-base-bygg sbx-base:<dato> (+ :latest)        │
@@ -31,6 +32,7 @@ for installasjon og bruk.
                  │                                                                       │
  sbx-copilot ──► │ sbx create --pull never -t sbx-base:latest --name <navn> copilot <dir>│
  sbx-shell   ──► │ sbx run --name <navn>   /   sbx exec -it <navn> fish                  │
+ sbx-pi      ──► │ sbx exec -it <navn> fish -c 'exec pi $argv' -- …                      │
  sbx-vscode  ──► │ sbx setup ssh  +  code --remote ssh-remote+<navn>.sbx <workspace>     │
                  │                                                                       │
                  │ Delt på tvers av alle sandkasser (lever på verten):                   │
@@ -56,6 +58,7 @@ sbx/
 │   ├── sbx-bygg-base        # bygger base-template
 │   ├── sbx-copilot          # copilot i sandkasse for en git-katalog (oppretter ved behov)
 │   ├── sbx-shell            # fish/kommando i samme sandkasse
+│   ├── sbx-pi               # pi (llama.cpp) i samme sandkasse
 │   ├── sbx-github-policy    # synkroniserer policy/github-hviteliste.txt til sbx policy
 │   ├── sbx-jira-policy      # synkroniserer policy/jira-hviteliste.txt til sbx policy
 │   ├── sbx-jira-secret      # lagrer Jira-token som custom secret (spør skjult)
@@ -74,6 +77,7 @@ sbx/
 │   ├── mise.sh              # kjøres som agent-bruker: mise, mise install
 │   ├── dotfiles.sh          # kjøres som agent-bruker: dotfiles, git-konfig
 │   ├── jira.sh              # kjøres som agent-bruker: JiraCLI-konfig (tilsvarer jira init)
+│   ├── pi.sh                # kjøres som agent-bruker: pi, llama.cpp som standard leverandør
 │   └── files/               # filer som legges i $HOME
 │       ├── .config/mise/config.toml       - standardverktøy som skal installeres globalt
 │       ├── .config/fish/config.fish       - sandkasse-variant av lokal konfigurasjon
@@ -141,6 +145,19 @@ Kjøres **inne i** byggesandkassen. Må være idempotente (kan kjøres flere gan
 - kopier `init/files/` til `$HOME` (fish-konfig, abbr, mise-konfig, git-konfig)
 - global git-konfig (navn, e-post, `init.defaultBranch=main`, `pull.rebase=true`)
 
+**`init/pi.sh`** (`sbx exec` som standardbruker, etter `mise.sh` siden pi trenger Node.js ≥ 22.19 fra mise):
+- installer pi med den offisielle metoden: `curl -fsSL https://pi.dev/install.sh | sh`. Uten TTY
+  spør ikke installatøren, og med `~/.local/bin` i `PATH` havner `pi` der
+- `~/.pi/agent/settings.json`: `defaultProvider: "llama.cpp"`, `defaultModel: $PI_MODEL` og
+  `defaultProjectTrust: "always"` (sandkassen er sikkerhetsgrensen)
+- `~/.pi/agent/auth.json`: `llama.cpp` med `LLAMA_BASE_URL=$PI_LLAMA_URL` (som `/login llama.cpp`
+  uten API-nøkkel)
+- fyll `models-store.json`: llama.cpp-leverandøren er en innebygd utvidelse som
+  `pi update --models` ikke laster. Derfor kjøres `pi --mode rpc`, som oppdaterer katalogene ved
+  oppstart, til `$PI_MODEL` er lagret. Uten katalogen er standardmodellen ukjent ved første
+  oppstart, og pi faller tilbake på `github-copilot` (copilot-kitet setter `COPILOT_GITHUB_TOKEN`)
+- tom `PI_LLAMA_URL` hopper over steget
+
 Fish-tilpasninger (`init/files/.config/fish/conf.d/abbr.fish`) hentes/velges fra
 vertens [`~/.config/fish`](/Users/arve.seljebu/.config/fish) – bare det som gir mening i en sandkasse
 (ingen macOS-spesifikke stier, ingen hemmeligheter).
@@ -153,7 +170,7 @@ Bygger base-template-en, inkrementelt fra `$SBX_BASE_REPO:latest` når det går.
 sbx-bygg-base [--full] [--tving] [--behold] [--ingen-hooks]
 ```
 
-Bygget er delt i steg i fast rekkefølge: `root`, `mise`, `dotfiles` og én per hook `50–99`
+Bygget er delt i steg i fast rekkefølge: `root`, `mise`, `dotfiles`, `jira`, `pi` og én per hook `50–99`
 (`hook:60-vscode.sh`, …). Hvert steg har en sjekksum av det som påvirker det (scriptet,
 filene det kopierer og relevante variabler fra `config.env`). En hook kan legge til utdata fra
 en kommando på verten med en linje `# sbx-nøkkel: <kommando>`. Sjekksummene skrives til
@@ -178,7 +195,7 @@ Steg:
 6. Avslutt hvis ingenting er endret
 7. `sbx cp ./init $SBX_BUILD_NAME:/tmp/init`
 8. Kjør stegene fra det første endrede: `init/root.sh` (root), `init/mise.sh`,
-   `init/dotfiles.sh` og `hooks/50–99*.sh` på verten. Alle hooks får `SBX_BUILD_NAME` og
+   `init/dotfiles.sh`, `init/jira.sh`, `init/pi.sh` og `hooks/50–99*.sh` på verten. Alle hooks får `SBX_BUILD_NAME` og
    variablene fra `config.env` eksportert
 9. Skriv sjekksummene til `/etc/sbx-base/steg`
 10. Rydd: `sbx exec $SBX_BUILD_NAME rm -rf /tmp/init ~/.cache/*`
@@ -192,15 +209,16 @@ Steg:
 Feilhåndtering: `set -euo pipefail`, og `trap` som lar byggesandkassen stå igjen ved feil
 slik at man kan feilsøke med `sbx exec -it $SBX_BUILD_NAME fish`.
 
-### 3. `bin/sbx-copilot` og `bin/sbx-shell`
+### 3. `bin/sbx-copilot`, `bin/sbx-shell` og `bin/sbx-pi`
 
-Copilot eller fish i sandkassen for et git-repo. Begge bruker `lib/sandkasse.sh` og har
+Copilot, fish eller pi i sandkassen for et git-repo. Begge bruker `lib/sandkasse.sh` og har
 samme semantikk: samme argumenter, samme navn og dermed **samme sandkasse** for en katalog.
 Den som kjøres først, oppretter sandkassen.
 
 ```
 sbx-copilot [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [-- agent-argumenter]
 sbx-shell   [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [-- kommando]
+sbx-pi      [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [-- pi-argumenter]
 ```
 
 - valider at `<katalog>` er et git-repo (`git -C <katalog> rev-parse`)
@@ -215,6 +233,9 @@ sbx-shell   [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [
   - `sbx-copilot`: `sbx run -e COPILOT_ALLOW_ALL=true --name "$navn" [-- agent-argumenter]`
   - `sbx-shell`: `sbx exec -it -e COPILOT_ALLOW_ALL=true "$navn" fish` (eller `-- kommando`).
     `sbx exec` starter i workspace-katalogen, både med klone og med `--mount`
+  - `sbx-pi`: `sbx exec -it -e COPILOT_ALLOW_ALL=true "$navn" fish -c 'exec pi $argv' -- [pi-argumenter]`.
+    Via fish får pi samme `PATH` som i `sbx-shell` (mise-shims for node, `~/.local/bin`).
+    `--` hindrer at fish tolker pi-argumentene som egne flagg
 - **yolo-modus**: `sbx run` starter allerede copilot med `--yolo`, men workspace monteres på
   vertens sti, som ikke er blant copilots klarerte mapper. `COPILOT_ALLOW_ALL=true` klarerer
   arbeidskatalogen, slik at copilot starter uten spørsmål. I fish legger
@@ -262,6 +283,7 @@ Lenkes til `~/.config/fish/conf.d/sbx.fish`, og `bin/` legges i `PATH`.
 ```fish
 abbr -a sc   sbx-copilot
 abbr -a ss   sbx-shell
+abbr -a sp   sbx-pi
 abbr -a sv   sbx-vscode
 abbr -a snb  sbx-bygg-base
 abbr -a sl   'sbx ls'
@@ -269,7 +291,7 @@ abbr -a sx   'sbx exec -it'          # sx <navn> fish
 abbr -a srm  'sbx rm'
 ```
 
-Pluss completion for `sbx-copilot`/`sbx-shell` (kataloger, `--base`-templates) og for sandkassenavn (`sbx ls -q` e.l.).
+Pluss completion for `sbx-copilot`/`sbx-shell`/`sbx-pi` (kataloger, `--base`-templates) og for sandkassenavn (`sbx ls -q` e.l.).
 
 ---
 

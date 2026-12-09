@@ -27,5 +27,6 @@ Neste steg:
   sbx-bygg-base             # bygg base-template
   sbx-copilot <katalog>     # start copilot i en sandkasse
   sbx-shell <katalog>       # fish i samme sandkasse
+  sbx-pi <katalog>          # pi (llama.cpp) i samme sandkasse
   sbx-vscode <katalog>      # VS Code (Remote - SSH) mot samme sandkasse
 EOF

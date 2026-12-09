@@ -96,25 +96,38 @@ Token med scopes må brukes mot `api.atlassian.com/ex/jira/<cloudId>`, ikke
 `<site>.atlassian.net`, derfor peker `server` i konfigen dit og `browse_server`
 til nettstedet.
 
+### pi
+
+Base-template-en installerer [pi](https://pi.dev) med den offisielle metoden
+(`curl -fsSL https://pi.dev/install.sh | sh`) og Node.js fra mise. [init/pi.sh](init/pi.sh)
+setter opp samme leverandør som på verten: llama.cpp-serveren på `PI_LLAMA_URL`
+(`http://100.90.19.108:8080`) med `PI_MODEL` (`qwen4-35b`) som standardmodell. Begge settes i
+[config.env](config.env), og tom `PI_LLAMA_URL` slår av pi-oppsettet. Modellkatalogen hentes
+under bygget, så serveren må være tilgjengelig da. Ellers henter pi den ved første oppstart.
+
 ## Bruk
 
-### `sbx-shell`, `sbx-copilot` og `sbx-vscode` – fish, copilot eller vscode i sandkassen for et git-repo
+### `sbx-shell`, `sbx-copilot`, `sbx-pi` og `sbx-vscode` – fish, copilot, pi eller vscode i sandkassen for et git-repo
 
 ```
 sbx-shell   [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [-- kommando]
 sbx-copilot [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [-- agent-argumenter]
-sbx-vscode [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [-- code-argumenter]
+sbx-pi      [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [-- pi-argumenter]
+sbx-vscode  [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [-- code-argumenter]
 ```
 
 Kommandoene tar de samme argumentene og bruker **samme sandkasse** for en katalog
 (`copilot-<katalognavn>`). Den som kjøres først, oppretter sandkassen fra `sbx-base:latest`.
-`sbx-copilot` starter agenten, mens `sbx-shell` åpner fish i repoet. Har du copilot i én
-fane, kan du derfor åpne et skall i samme sandkasse med `sbx-shell` i en annen fane.
+`sbx-copilot` starter agenten, `sbx-pi` starter [pi](#pi) med llama.cpp, og `sbx-shell` åpner
+fish i repoet. Har du copilot i én fane, kan du derfor åpne pi eller et skall i samme
+sandkasse i en annen fane.
 
 ```sh
 sbx-copilot .                          # copilot i copilot-<katalognavn>
 sbx-shell .                            # fish i samme sandkasse
 sbx-shell . -- go test ./...           # kjør én kommando i stedet for fish
+sbx-pi .                               # pi med qwen4-35b i samme sandkasse
+sbx-pi . -- -p "forklar repoet"        # argumenter videre til pi
 sbx-copilot ~/git/app --navn app-fix   # eget navn
 sbx-copilot . --mount                  # monter repoet direkte i stedet for privat klone
 sbx-copilot . --ingen-push             # blokker git push til github.com
@@ -137,6 +150,8 @@ sbx-copilot . -- --continue            # argumenter videre til agenten
   via `sbx-copilot` og når du kjører `copilot` i fish fra `sbx-shell`. Sandkassen og
   nettverkspolicyen er sikkerhetsgrensen.
 - Inne i copilot kan du kjøre enkeltkommandoer med `!`, f.eks. `!git status`.
+- pi spør ikke om godkjenning av verktøykall, og prosjektressurser (`.pi/` i repoet) lastes
+  uten spørsmål (`defaultProjectTrust: "always"`). Sandkassen er sikkerhetsgrensen, som for copilot.
 - Agenten kan pushe til GitHub og lage/kommentere PR selv (krever at tokenet har
   skrivetilgang), begrenset av [hvitelisten](policy/github-hviteliste.txt). `--ingen-push`
   blokkerer i tillegg `git push` over HTTPS til github.com for sandkassen.
@@ -201,6 +216,8 @@ endret siden sist, og alle steg etter det første endrede:
 | `root`     | [init/root.sh](init/root.sh) og `SBX_APT_EXTRA` |
 | `mise`     | [init/mise.sh](init/mise.sh) og [mise-konfigen](init/files/.config/mise/config.toml) |
 | `dotfiles` | [init/dotfiles.sh](init/dotfiles.sh), alt i [init/files/](init/files/), `GIT_USER_NAME` og `GIT_USER_EMAIL` |
+| `jira`     | [init/jira.sh](init/jira.sh), `JIRA_SITE`, `JIRA_LOGIN`, `JIRA_PROJECT` og token-stuben |
+| `pi`       | [init/pi.sh](init/pi.sh), `PI_LLAMA_URL` og `PI_MODEL` |
 | `hook:NN-*.sh` | hver hook `50–99`, og utdata fra en eventuell `# sbx-nøkkel: <kommando>`-linje i hooken |
 
 Sjekksummene lagres i `/etc/sbx-base/steg` i template-en. Er ingenting endret, avslutter
@@ -253,6 +270,7 @@ blir stoppet av noe den burde få lov til, legger du stien til i fila og kjører
 |-------|-----------------|-----------------|
 | `sc`  | `sbx-copilot`   | `sc .`          |
 | `ss`  | `sbx-shell`     | `ss .`          |
+| `sp`  | `sbx-pi`        | `sp .`          |
 | `sv`  | `sbx-vscode`    | `sv .`          |
 | `snb` | `sbx-bygg-base` | `snb`           |
 | `sl`  | `sbx ls`        | `sl`            |
@@ -280,6 +298,7 @@ skills, secrets og policy gjelder uten nytt bygg.
 |-----------------------------|------|
 | Agent, navn, minne, CPU, git-navn/e-post, antall tags, intervall for fullt bygg | [config.env](config.env), eller `config.local.env` for lokale overstyringer (ikke versjonert) |
 | apt-pakker                  | [init/root.sh](init/root.sh) eller `SBX_APT_EXTRA` i `config.env` |
+| pi: llama.cpp-server og standardmodell | `PI_LLAMA_URL` og `PI_MODEL` i [config.env](config.env), oppsettet i [init/pi.sh](init/pi.sh) |
 | mise-verktøy (go, java, python, …) | [init/files/.config/mise/config.toml](init/files/.config/mise/config.toml) |
 | fish-konfig og abbr i sandkassen | [init/files/.config/fish/](init/files/.config/fish/) |
 | global git-konfig           | [init/files/.config/git/config](init/files/.config/git/config) |
@@ -307,12 +326,13 @@ eventuelle eksplisitte deny-regler eller overordnet policy.
 bin/sbx-bygg-base   bygger base-template
 bin/sbx-copilot     copilot i sandkasse for en git-katalog (oppretter ved behov)
 bin/sbx-shell       fish/kommando i samme sandkasse
+bin/sbx-pi          pi (llama.cpp) i samme sandkasse
 bin/sbx-vscode      VS Code (Remote - SSH) mot samme sandkasse
 bin/sbx-github-policy  synkroniserer GitHub-hvitelisten til sbx policy
 policy/             hviteliste for skrivekall mot GitHub
 lib/felles.sh       laster config og felles hjelpefunksjoner
-lib/sandkasse.sh    felles argumenter, navngiving og oppretting for sbx-copilot/sbx-shell
-init/               kopieres inn i byggesandkassen (root.sh, mise.sh, dotfiles.sh, files/)
+lib/sandkasse.sh    felles argumenter, navngiving og oppretting for sbx-copilot/sbx-shell/sbx-pi
+init/               kopieres inn i byggesandkassen (root.sh, mise.sh, dotfiles.sh, jira.sh, pi.sh, files/)
 hooks/              kjøres på verten under bygging
 fish/sbx.fish       fish-integrasjon for verten
 config.env          felles variabler

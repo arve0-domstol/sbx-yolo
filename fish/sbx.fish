@@ -7,6 +7,7 @@ fish_add_path -g $__sbx_dir/bin
 if status is-interactive
     abbr -a sc sbx-copilot
     abbr -a ss sbx-shell
+    abbr -a sp sbx-pi
     abbr -a sv sbx-vscode
     abbr -a snb sbx-bygg-base
     abbr -a sl 'sbx ls'
@@ -27,7 +28,7 @@ if not complete -c sbx | string length -q
     sbx completion fish 2>/dev/null | source
 end
 
-for cmd in sbx-copilot sbx-shell sbx-vscode
+for cmd in sbx-copilot sbx-shell sbx-pi sbx-vscode
     complete -c $cmd -f
     complete -c $cmd -n 'not __fish_seen_argument -- --' -a '(__fish_complete_directories)'
     complete -c $cmd -l navn -x -a '(__sbx_sandkasser)' -d 'Navn på sandkassen'

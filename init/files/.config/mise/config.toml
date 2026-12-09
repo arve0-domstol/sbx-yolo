@@ -2,9 +2,10 @@
 ast-grep = "latest"
 codegraph = "latest"
 go = "latest"
-"go:github.com/ankitpokhrel/jira-cli/cmd/jira" = { version = "main", lazy = true, lazy_bins = ["jira"], install_env = { GOPROXY = "direct" } }
+"go:github.com/ankitpokhrel/jira-cli/cmd/jira" = { version = "main", lazy = true, lazy_bins = ["jira"] }
 google-java-format = "latest"
 java = "17"
+node = "lts"                      # pi (init/pi.sh) krever Node.js 22.19 eller nyere
 python = "latest"
 
 [settings]
