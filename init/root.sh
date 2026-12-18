@@ -37,6 +37,12 @@ dpkg --configure -a
 update-ca-certificates --fresh
 test -s /etc/ssl/certs/java/cacerts
 
+# less fra Docker Hardened Images registrerer ikke pager-alternativet slik Debian gjør,
+# så git log o.l. feiler med "unable to execute pager 'pager'".
+if ! command -v pager >/dev/null; then
+  update-alternatives --install /usr/bin/pager pager /usr/bin/less 77
+fi
+
 # Debian kaller binæren fdfind
 if command -v fdfind >/dev/null && [ ! -e /usr/local/bin/fd ]; then
   ln -s "$(command -v fdfind)" /usr/local/bin/fd
