@@ -1,0 +1,404 @@
+linux-user: io_setup, io_submit, io_getevents, io_cancel og io_destroy
+
+QEMU manglet Linux AIO, og SQL Server avslutter med "Unable to create a new
+asynchronous I/O context". For 64-biters gjest og vert med samme endianness har
+iocb og io_event samme layout, så kallene sendes videre med oversatte
+gjesteadresser. Kontekst-ID-en gjesten får er en nullet gjesteside, slik at
+libaio sin lesing av ringen faller tilbake til io_getevents.
+
+--- a/linux-user/syscall.c
++++ b/linux-user/syscall.c
+@@ -9663,6 +9663,374 @@
+  * of syscall results, can be performed.
+  * All errnos that do_syscall() returns must be -TARGET_<errcode>.
+  */
++#if defined(TARGET_NR_io_setup) && defined(__NR_io_setup) && \
++    TARGET_ABI_BITS == 64 && HOST_LONG_BITS == 64 && \
++    HOST_BIG_ENDIAN == TARGET_BIG_ENDIAN
++#define QEMU_LINUX_AIO
++#include <linux/aio_abi.h>
++
++/*
++ * Native Linux AIO (io_setup and friends).  With a 64-bit guest and host
++ * of the same endianness, struct iocb and struct io_event have the same
++ * layout, but they carry guest addresses that must be translated.  The
++ * context id handed to the guest is a zeroed guest page rather than the
++ * host ring buffer, which lies outside guest memory: user-space ring
++ * readers (e.g. libaio) find no AIO_RING_MAGIC and use io_getevents.
++ */
++typedef struct LinuxAioReq {
++    struct iocb iocb;
++    abi_ulong guest_iocb;
++    uint64_t guest_data;
++    struct iovec *iov;
++} LinuxAioReq;
++
++typedef struct LinuxAioCtx {
++    aio_context_t host_ctx;
++    GHashTable *reqs; /* guest iocb address -> LinuxAioReq */
++} LinuxAioCtx;
++
++static pthread_mutex_t aio_lock = PTHREAD_MUTEX_INITIALIZER;
++static GHashTable *aio_ctxs; /* guest context id -> LinuxAioCtx */
++
++safe_syscall5(int, io_getevents, aio_context_t, ctx, long, min_nr, long, nr,
++              struct io_event *, events, struct timespec *, timeout)
++
++static void aio_req_free(gpointer p)
++{
++    LinuxAioReq *req = p;
++
++    g_free(req->iov);
++    g_free(req);
++}
++
++/* Caller holds aio_lock. */
++static LinuxAioCtx *aio_ctx_lookup(abi_ulong guest_ctx)
++{
++    return aio_ctxs ? g_hash_table_lookup(aio_ctxs, (gpointer)guest_ctx)
++                    : NULL;
++}
++
++static abi_long do_io_setup(abi_ulong nr_events, abi_ulong ctxp)
++{
++    aio_context_t host_ctx = 0;
++    abi_long guest_ctx;
++    uint64_t old;
++    LinuxAioCtx *ctx;
++
++    if (get_user_u64(old, ctxp)) {
++        return -TARGET_EFAULT;
++    }
++    if (old) {
++        return -TARGET_EINVAL;
++    }
++    if (syscall(__NR_io_setup, (unsigned int)nr_events, &host_ctx) < 0) {
++        return get_errno(-1);
++    }
++    guest_ctx = target_mmap(0, TARGET_PAGE_SIZE, PROT_READ,
++                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    if (guest_ctx == -1) {
++        abi_long ret = get_errno(-1);
++        syscall(__NR_io_destroy, host_ctx);
++        return ret;
++    }
++    if (put_user_u64(guest_ctx, ctxp)) {
++        syscall(__NR_io_destroy, host_ctx);
++        target_munmap(guest_ctx, TARGET_PAGE_SIZE);
++        return -TARGET_EFAULT;
++    }
++
++    ctx = g_new0(LinuxAioCtx, 1);
++    ctx->host_ctx = host_ctx;
++    ctx->reqs = g_hash_table_new_full(NULL, NULL, NULL, aio_req_free);
++    pthread_mutex_lock(&aio_lock);
++    if (!aio_ctxs) {
++        aio_ctxs = g_hash_table_new(NULL, NULL);
++    }
++    g_hash_table_insert(aio_ctxs, (gpointer)(abi_ulong)guest_ctx, ctx);
++    pthread_mutex_unlock(&aio_lock);
++    return 0;
++}
++
++static abi_long do_io_destroy(abi_ulong guest_ctx)
++{
++    LinuxAioCtx *ctx;
++    abi_long ret;
++
++    pthread_mutex_lock(&aio_lock);
++    ctx = aio_ctx_lookup(guest_ctx);
++    if (ctx) {
++        g_hash_table_remove(aio_ctxs, (gpointer)guest_ctx);
++    }
++    pthread_mutex_unlock(&aio_lock);
++    if (!ctx) {
++        return -TARGET_EINVAL;
++    }
++
++    /* Waits for in-flight requests, so their buffers are no longer used. */
++    ret = get_errno(syscall(__NR_io_destroy, ctx->host_ctx));
++    g_hash_table_destroy(ctx->reqs);
++    g_free(ctx);
++    target_munmap(guest_ctx, TARGET_PAGE_SIZE);
++    return ret;
++}
++
++static LinuxAioReq *aio_req_new(CPUState *cpu, abi_ulong guest_iocb,
++                                abi_long *err)
++{
++    struct iocb *g;
++    LinuxAioReq *req;
++    abi_ulong buf;
++
++    g = lock_user(VERIFY_READ, guest_iocb, sizeof(*g), 1);
++    if (!g) {
++        *err = -TARGET_EFAULT;
++        return NULL;
++    }
++    req = g_new0(LinuxAioReq, 1);
++    req->iocb = *g;
++    unlock_user(g, guest_iocb, 0);
++    req->guest_iocb = guest_iocb;
++    req->guest_data = req->iocb.aio_data;
++    buf = req->iocb.aio_buf;
++
++    switch (req->iocb.aio_lio_opcode) {
++    case IOCB_CMD_PREAD:
++    case IOCB_CMD_PWRITE:
++        if (!access_ok(cpu, req->iocb.aio_lio_opcode == IOCB_CMD_PREAD
++                            ? VERIFY_WRITE : VERIFY_READ,
++                       buf, req->iocb.aio_nbytes)) {
++            goto efault;
++        }
++        req->iocb.aio_buf = (uintptr_t)g2h_untagged(buf);
++        break;
++    case IOCB_CMD_PREADV:
++    case IOCB_CMD_PWRITEV: {
++        abi_ulong count = req->iocb.aio_nbytes;
++        int type = req->iocb.aio_lio_opcode == IOCB_CMD_PREADV
++                   ? VERIFY_WRITE : VERIFY_READ;
++        struct target_iovec *tiov;
++
++        if (count > IOV_MAX) {
++            *err = -TARGET_EINVAL;
++            aio_req_free(req);
++            return NULL;
++        }
++        tiov = lock_user(VERIFY_READ, buf, count * sizeof(*tiov), 1);
++        if (!tiov && count) {
++            goto efault;
++        }
++        req->iov = g_new0(struct iovec, count ? count : 1);
++        for (abi_ulong i = 0; i < count; i++) {
++            abi_ulong base = tswapal(tiov[i].iov_base);
++            abi_ulong len = tswapal(tiov[i].iov_len);
++
++            if (len && !access_ok(cpu, type, base, len)) {
++                unlock_user(tiov, buf, 0);
++                goto efault;
++            }
++            req->iov[i].iov_base = len ? g2h_untagged(base) : NULL;
++            req->iov[i].iov_len = len;
++        }
++        unlock_user(tiov, buf, 0);
++        req->iocb.aio_buf = (uintptr_t)req->iov;
++        break;
++    }
++    default:
++        /* FSYNC, FDSYNC, POLL and NOOP carry no guest pointers. */
++        break;
++    }
++    return req;
++
++efault:
++    *err = -TARGET_EFAULT;
++    aio_req_free(req);
++    return NULL;
++}
++
++static abi_long do_io_submit(CPUState *cpu, abi_ulong guest_ctx,
++                             abi_long nr, abi_ulong iocbpp)
++{
++    g_autofree LinuxAioReq **reqs = NULL;
++    g_autofree struct iocb **host_iocbs = NULL;
++    aio_context_t host_ctx;
++    LinuxAioCtx *ctx;
++    abi_long ret = 0;
++    long n = 0, done;
++
++    if (nr < 0) {
++        return -TARGET_EINVAL;
++    }
++    pthread_mutex_lock(&aio_lock);
++    ctx = aio_ctx_lookup(guest_ctx);
++    host_ctx = ctx ? ctx->host_ctx : 0;
++    pthread_mutex_unlock(&aio_lock);
++    if (!ctx) {
++        return -TARGET_EINVAL;
++    }
++    if (nr == 0) {
++        return 0;
++    }
++
++    reqs = g_new0(LinuxAioReq *, nr);
++    host_iocbs = g_new0(struct iocb *, nr);
++    for (n = 0; n < nr; n++) {
++        abi_ulong guest_iocb;
++
++        if (get_user_ual(guest_iocb, iocbpp + n * sizeof(abi_ulong))) {
++            ret = -TARGET_EFAULT;
++            break;
++        }
++        reqs[n] = aio_req_new(cpu, guest_iocb, &ret);
++        if (!reqs[n]) {
++            break;
++        }
++        host_iocbs[n] = &reqs[n]->iocb;
++    }
++    if (n == 0) {
++        return ret;
++    }
++
++    /* Register before submitting: another thread may reap immediately. */
++    pthread_mutex_lock(&aio_lock);
++    ctx = aio_ctx_lookup(guest_ctx);
++    if (!ctx) {
++        pthread_mutex_unlock(&aio_lock);
++        for (long i = 0; i < n; i++) {
++            aio_req_free(reqs[i]);
++        }
++        return -TARGET_EINVAL;
++    }
++    for (long i = 0; i < n; i++) {
++        g_hash_table_replace(ctx->reqs, (gpointer)reqs[i]->guest_iocb,
++                             reqs[i]);
++    }
++    pthread_mutex_unlock(&aio_lock);
++
++    done = syscall(__NR_io_submit, host_ctx, n, host_iocbs);
++    if (done < 0) {
++        ret = get_errno(-1);
++        done = 0;
++    } else {
++        ret = done;
++    }
++
++    if (done < n) {
++        pthread_mutex_lock(&aio_lock);
++        ctx = aio_ctx_lookup(guest_ctx);
++        for (long i = done; i < n; i++) {
++            if (!ctx || !g_hash_table_remove(ctx->reqs,
++                                             (gpointer)reqs[i]->guest_iocb)) {
++                aio_req_free(reqs[i]);
++            }
++        }
++        pthread_mutex_unlock(&aio_lock);
++    }
++    return ret;
++}
++
++static abi_long do_io_getevents(abi_ulong guest_ctx, abi_long min_nr,
++                                abi_long nr, abi_ulong events,
++                                abi_ulong timeout)
++{
++    g_autofree struct io_event *hev = NULL;
++    struct io_event *gev;
++    struct timespec ts, *pts = NULL;
++    aio_context_t host_ctx;
++    LinuxAioCtx *ctx;
++    abi_long ret;
++
++    if (min_nr < 0 || nr < 0 || min_nr > nr) {
++        return -TARGET_EINVAL;
++    }
++    pthread_mutex_lock(&aio_lock);
++    ctx = aio_ctx_lookup(guest_ctx);
++    host_ctx = ctx ? ctx->host_ctx : 0;
++    pthread_mutex_unlock(&aio_lock);
++    if (!ctx) {
++        return -TARGET_EINVAL;
++    }
++    if (timeout) {
++        if (target_to_host_timespec(&ts, timeout)) {
++            return -TARGET_EFAULT;
++        }
++        pts = &ts;
++    }
++    gev = lock_user(VERIFY_WRITE, events, nr * sizeof(*gev), 0);
++    if (!gev && nr) {
++        return -TARGET_EFAULT;
++    }
++    hev = g_try_new(struct io_event, nr ? nr : 1);
++    if (!hev) {
++        unlock_user(gev, events, 0);
++        return -TARGET_ENOMEM;
++    }
++
++    ret = get_errno(safe_io_getevents(host_ctx, min_nr, nr, hev, pts));
++    if (ret > 0) {
++        pthread_mutex_lock(&aio_lock);
++        ctx = aio_ctx_lookup(guest_ctx);
++        for (abi_long i = 0; i < ret; i++) {
++            LinuxAioReq *req = (LinuxAioReq *)(uintptr_t)hev[i].obj;
++
++            gev[i].data = req->guest_data;
++            gev[i].obj = req->guest_iocb;
++            gev[i].res = hev[i].res;
++            gev[i].res2 = hev[i].res2;
++            if (!ctx || !g_hash_table_remove(ctx->reqs,
++                                             (gpointer)req->guest_iocb)) {
++                aio_req_free(req);
++            }
++        }
++        pthread_mutex_unlock(&aio_lock);
++    }
++    unlock_user(gev, events, ret > 0 ? ret * sizeof(*gev) : 0);
++    return ret;
++}
++
++static abi_long do_io_cancel(abi_ulong guest_ctx, abi_ulong guest_iocb,
++                             abi_ulong result)
++{
++    struct io_event hev;
++    aio_context_t host_ctx;
++    LinuxAioCtx *ctx;
++    LinuxAioReq *req = NULL;
++    abi_long ret;
++
++    pthread_mutex_lock(&aio_lock);
++    ctx = aio_ctx_lookup(guest_ctx);
++    if (ctx) {
++        req = g_hash_table_lookup(ctx->reqs, (gpointer)guest_iocb);
++    }
++    host_ctx = ctx ? ctx->host_ctx : 0;
++    pthread_mutex_unlock(&aio_lock);
++    if (!req) {
++        return -TARGET_EINVAL;
++    }
++
++    ret = get_errno(syscall(__NR_io_cancel, host_ctx, &req->iocb, &hev));
++    if (ret == 0) {
++        struct io_event *gev = lock_user(VERIFY_WRITE, result,
++                                         sizeof(*gev), 0);
++        if (gev) {
++            gev->data = req->guest_data;
++            gev->obj = guest_iocb;
++            gev->res = hev.res;
++            gev->res2 = hev.res2;
++            unlock_user(gev, result, sizeof(*gev));
++        } else {
++            ret = -TARGET_EFAULT;
++        }
++        pthread_mutex_lock(&aio_lock);
++        ctx = aio_ctx_lookup(guest_ctx);
++        if (ctx) {
++            g_hash_table_remove(ctx->reqs, (gpointer)guest_iocb);
++        }
++        pthread_mutex_unlock(&aio_lock);
++    }
++    return ret;
++}
++#endif /* io_setup */
++
+ static abi_long do_syscall1(CPUArchState *cpu_env, int num, abi_long arg1,
+                             abi_long arg2, abi_long arg3, abi_long arg4,
+                             abi_long arg5, abi_long arg6, abi_long arg7,
+@@ -13718,6 +14086,18 @@
+         return ret;
+ #endif
+ #endif /* CONFIG_SPLICE */
++#ifdef QEMU_LINUX_AIO
++    case TARGET_NR_io_setup:
++        return do_io_setup(arg1, arg2);
++    case TARGET_NR_io_destroy:
++        return do_io_destroy(arg1);
++    case TARGET_NR_io_submit:
++        return do_io_submit(cpu, arg1, arg2, arg3);
++    case TARGET_NR_io_getevents:
++        return do_io_getevents(arg1, arg2, arg3, arg4, arg5);
++    case TARGET_NR_io_cancel:
++        return do_io_cancel(arg1, arg2, arg3);
++#endif
+ #ifdef CONFIG_EVENTFD
+ #if defined(TARGET_NR_eventfd)
+     case TARGET_NR_eventfd:

@@ -1,0 +1,356 @@
+linux-user: håndhev PROT_NONE-gjestesider i delte vertssider
+
+En vertsside får unionen av beskyttelsen til gjestesidene sine. Med 16 KiB
+vertssider og 4 KiB gjestesider blir derfor vaktsider ved siden av brukbare
+sider tilgjengelige, og SQLPAL sin stakkvekst går galt. Gjestesider som gjesten
+selv kartlegger med PROT_NONE og MAP_FIXED merkes, og en vertsside med både slike
+og brukbare sider holdes PROT_NONE. Lovlige tilganger slippes gjennom av
+SIGSEGV-handleren: gjestekode kjører én instruksjon med siden åpen, tilganger fra
+QEMU selv prøves på nytt, og systemkall som feiler med EFAULT kjøres på nytt med
+sidene åpne. Siden lukkes igjen ved neste runde i cpu_loop.
+
+diff --git a/linux-user/i386/cpu_loop.c b/linux-user/i386/cpu_loop.c
+index 0d64d50..0e4eb39 100644
+--- a/linux-user/i386/cpu_loop.c
++++ b/linux-user/i386/cpu_loop.c
+@@ -331,6 +331,7 @@ void cpu_loop(CPUX86State *env)
+         }
+         process_pending_signals(env);
+         cs->exception_index = -1;
++        mmap_guard_close();
+     }
+ }
+ 
+diff --git a/linux-user/mmap.c b/linux-user/mmap.c
+index 181b469..e913c0e 100644
+--- a/linux-user/mmap.c
++++ b/linux-user/mmap.c
+@@ -172,6 +172,168 @@ static int target_to_host_prot(int prot)
+ #define TARGET_PAGE_NOTSTICKY  0
+ #endif
+ 
++/*
++ * When host pages are larger than guest pages, a host page gets the union
++ * of the protections of its guest pages.  PROT_NONE guest pages that share
++ * a host page with accessible ones are then not enforced, but programs
++ * that emulate Windows guard pages (Wine, SQL Server's SQLPAL) need them
++ * to fault: stack growth relies on touching the guard page first.
++ *
++ * Guest pages that the guest itself mapped PROT_NONE at a fixed address
++ * are marked PAGE_GUARD_NONE.  A host page holding such pages as well as
++ * accessible ones is kept PROT_NONE.  Permitted accesses to it fault on
++ * the host and are let through by mmap_guard_open(), after which
++ * mmap_guard_close() re-protects the page.
++ */
++#ifdef TARGET_I386
++#define PAGE_GUARD_NONE  PAGE_TARGET_2
++#else
++#define PAGE_GUARD_NONE  0
++#endif
++
++static GHashTable *guard_pages; /* enforced host pages, under mmap_lock */
++static __thread abi_ulong guard_opened[8];
++static __thread int guard_nopened;
++static __thread bool guard_all_opened;
++
++/* Union of the guest page protections and whether to enforce PROT_NONE. */
++static int mmap_guard_scan(abi_ulong host_start, bool *enforce)
++{
++    int host_page_size = qemu_real_host_page_size();
++    int prot = 0;
++    bool none = false;
++
++    for (abi_ulong a = host_start; a < host_start + host_page_size;
++         a += TARGET_PAGE_SIZE) {
++        int f = page_get_flags(a);
++
++        if (!(f & PAGE_VALID)) {
++            continue;
++        }
++        if (f & PAGE_RWX) {
++            prot |= f & PAGE_RWX;
++        } else if (f & PAGE_GUARD_NONE) {
++            none = true;
++        }
++    }
++    *enforce = none && prot;
++    return prot;
++}
++
++/* Re-evaluate the host page containing @addr.  Caller holds mmap_lock. */
++static void mmap_guard_update_page(abi_ulong addr)
++{
++    int host_page_size = qemu_real_host_page_size();
++    abi_ulong host_start = addr & -host_page_size;
++    bool enforce;
++    int prot = mmap_guard_scan(host_start, &enforce);
++
++    if (enforce) {
++        if (!guard_pages) {
++            guard_pages = g_hash_table_new(NULL, NULL);
++        }
++        g_hash_table_add(guard_pages, (gpointer)host_start);
++        mprotect(g2h_untagged(host_start), host_page_size, PROT_NONE);
++    } else if (guard_pages
++               && g_hash_table_remove(guard_pages, (gpointer)host_start)) {
++        mprotect(g2h_untagged(host_start), host_page_size,
++                 target_to_host_prot(prot));
++    }
++}
++
++/* Only the first and last host page of a range can be mixed. */
++static void mmap_guard_update(abi_ulong start, abi_ulong len)
++{
++    if (!PAGE_GUARD_NONE || qemu_real_host_page_size() <= TARGET_PAGE_SIZE
++        || !len) {
++        return;
++    }
++    mmap_guard_update_page(start);
++    mmap_guard_update_page(start + len - 1);
++}
++
++/*
++ * Called from the host SIGSEGV handler: if @addr lies in an enforced host
++ * page and the guest may perform @access_type there, open the host page
++ * and return true.  The caller retries or single-steps the access.
++ */
++bool mmap_guard_open(abi_ulong addr, MMUAccessType access_type)
++{
++    int host_page_size = qemu_real_host_page_size();
++    abi_ulong host_start = addr & -host_page_size;
++    int need = access_type == MMU_DATA_STORE ? PAGE_WRITE
++               : access_type == MMU_INST_FETCH ? PAGE_EXEC : PAGE_READ;
++    bool enforce;
++    int prot;
++
++    if (!PAGE_GUARD_NONE || host_page_size <= TARGET_PAGE_SIZE
++        || !(page_get_flags(addr) & need)) {
++        return false;
++    }
++    prot = mmap_guard_scan(host_start, &enforce);
++    if (!enforce) {
++        return false;
++    }
++    if (guard_nopened < ARRAY_SIZE(guard_opened)) {
++        guard_opened[guard_nopened++] = host_start;
++    }
++    mprotect(g2h_untagged(host_start), host_page_size,
++             target_to_host_prot(prot));
++    return true;
++}
++
++/*
++ * Open all enforced host pages, e.g. to retry a system call that failed
++ * with EFAULT because the kernel touched one.  Returns false if none.
++ */
++bool mmap_guard_open_all(void)
++{
++    int host_page_size = qemu_real_host_page_size();
++    GHashTableIter iter;
++    gpointer key;
++    bool any = false;
++
++    mmap_lock();
++    if (guard_pages) {
++        g_hash_table_iter_init(&iter, guard_pages);
++        while (g_hash_table_iter_next(&iter, &key, NULL)) {
++            abi_ulong host_start = (abi_ulong)key;
++            bool enforce;
++            int prot = mmap_guard_scan(host_start, &enforce);
++
++            mprotect(g2h_untagged(host_start), host_page_size,
++                     target_to_host_prot(prot));
++            any = true;
++        }
++    }
++    guard_all_opened |= any;
++    mmap_unlock();
++    return any;
++}
++
++/* Re-protect the host pages opened by this thread. */
++void mmap_guard_close(void)
++{
++    if (!guard_nopened && !guard_all_opened) {
++        return;
++    }
++    mmap_lock();
++    for (int i = 0; i < guard_nopened; i++) {
++        mmap_guard_update_page(guard_opened[i]);
++    }
++    guard_nopened = 0;
++    if (guard_all_opened && guard_pages) {
++        g_autofree gpointer *keys =
++            g_hash_table_get_keys_as_array(guard_pages, NULL);
++
++        for (gpointer *k = keys; *k; k++) {
++            mmap_guard_update_page((abi_ulong)*k);
++        }
++    }
++    guard_all_opened = false;
++    mmap_unlock();
++}
++
+ /* NOTE: all the constants are the HOST ones, but addresses are target. */
+ int target_mprotect(abi_ulong start, abi_ulong len, int target_prot)
+ {
+@@ -269,7 +431,9 @@ int target_mprotect(abi_ulong start, abi_ulong len, int target_prot)
+         }
+     }
+ 
+-    page_set_flags(start, last, page_flags, PAGE_RWX | TARGET_PAGE_NOTSTICKY);
++    page_set_flags(start, last, page_flags,
++                   PAGE_RWX | TARGET_PAGE_NOTSTICKY | PAGE_GUARD_NONE);
++    mmap_guard_update(start, len);
+     ret = 0;
+ 
+  error:
+@@ -452,11 +616,12 @@ static bool mmap_frag(abi_ulong real_start, abi_ulong start, abi_ulong last,
+     host_prot_old = target_to_host_prot(prot_old);
+     host_prot_new = target_to_host_prot(prot_new);
+ 
+-    /* Adjust protection to be able to write. */
+-    if (!(host_prot_old & PROT_WRITE)) {
+-        host_prot_old |= PROT_WRITE;
+-        mprotect(host_start, host_page_size, host_prot_old);
+-    }
++    /*
++     * Adjust protection to be able to write.  The host page may be
++     * PROT_NONE regardless of the guest flags, see PAGE_GUARD_NONE.
++     */
++    host_prot_old |= PROT_WRITE;
++    mprotect(host_start, host_page_size, host_prot_old);
+ 
+     /* Read or zero the new guest pages. */
+     if (flags & MAP_ANONYMOUS) {
+@@ -1087,10 +1252,18 @@ abi_long target_mmap(abi_ulong start, abi_ulong len, int target_prot,
+         }
+     }
+ 
++    if (!(page_flags & PAGE_RWX)
++        && (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE))) {
++        page_flags |= PAGE_GUARD_NONE;
++    }
++
+     mmap_lock();
+ 
+     ret = target_mmap__locked(start, len, target_prot, flags,
+                               page_flags, fd, offset);
++    if (ret != -1) {
++        mmap_guard_update(ret, len);
++    }
+ 
+     mmap_unlock();
+ 
+@@ -1186,6 +1359,7 @@ int target_munmap(abi_ulong start, abi_ulong len)
+     if (likely(ret == 0)) {
+         page_set_flags(start, start + len - 1, 0, PAGE_VALID);
+         shm_region_rm_complete(start, start + len - 1);
++        mmap_guard_update(start, len);
+     }
+     mmap_unlock();
+ 
+@@ -1336,6 +1510,8 @@ abi_long target_mremap(abi_ulong old_addr, abi_ulong old_size,
+         page_set_flags(new_addr, new_addr + new_size - 1,
+                        prot | PAGE_VALID, PAGE_VALID);
+         shm_region_rm_complete(new_addr, new_addr + new_size - 1);
++        mmap_guard_update(old_addr, old_size);
++        mmap_guard_update(new_addr, new_size);
+     }
+     mmap_unlock();
+     return new_addr;
+diff --git a/linux-user/signal.c b/linux-user/signal.c
+index f0a2257..ea87ea1 100644
+--- a/linux-user/signal.c
++++ b/linux-user/signal.c
+@@ -37,6 +37,8 @@
+ #include "user/page-protection.h"
+ #include "user/safe-syscall.h"
+ #include "user/signal.h"
++#include "user-mmap.h"
++#include "exec/translation-block.h"
+ #include "tcg/tcg.h"
+ 
+ /* target_siginfo_t must fit in gdbstub's siginfo save area. */
+@@ -974,6 +976,26 @@ static void host_sigsegv_handler(CPUState *cpu, siginfo_t *info,
+     MMUAccessType access_type = adjust_signal_pc(&pc, is_write);
+     bool maperr;
+ 
++    /*
++     * A host page kept PROT_NONE to enforce guest guard pages, but the
++     * guest may access this part of it: let the access through.  Guest
++     * code executes just this instruction with the page accessible; the
++     * page is protected again on return to cpu_loop.  When already
++     * executing serially, or for accesses by QEMU itself, just retry.
++     */
++    if (is_valid
++        && info->si_code == SEGV_ACCERR
++        && mmap_guard_open(guest_addr, access_type)) {
++        if (in_code_gen_buffer((void *)(pc - tcg_splitwx_diff))
++            && (cpu->tcg_cflags & CF_PARALLEL)
++            && !cpu_in_exclusive_context(cpu)) {
++            sigprocmask(SIG_SETMASK, host_signal_mask(uc), NULL);
++            cpu_loop_exit_atomic(cpu, pc);
++        }
++        cpu_exit(cpu);
++        return;
++    }
++
+     /* If this was a write to a TB protected page, restart. */
+     if (is_write
+         && is_valid
+@@ -1364,6 +1386,13 @@ void process_pending_signals(CPUArchState *cpu_env)
+ 
+     while (qatomic_read(&ts->signal_pending)) {
+         sigfillset(&set);
++        /*
++         * Delivering a signal accesses guest memory, which may fault on
++         * the host for host pages kept PROT_NONE to enforce guest guard
++         * pages; host_sigsegv_handler() lets such accesses through.
++         */
++        sigdelset(&set, SIGSEGV);
++        sigdelset(&set, SIGBUS);
+         sigprocmask(SIG_SETMASK, &set, 0);
+ 
+     restart_scan:
+diff --git a/linux-user/syscall.c b/linux-user/syscall.c
+index 93c53c3..0fbf3c5 100644
+--- a/linux-user/syscall.c
++++ b/linux-user/syscall.c
+@@ -14805,6 +14805,14 @@ abi_long do_syscall(CPUArchState *cpu_env, int num, abi_long arg1,
+ 
+     ret = do_syscall1(cpu_env, num, arg1, arg2, arg3, arg4,
+                       arg5, arg6, arg7, arg8);
++    /*
++     * The kernel may have hit a host page that is kept PROT_NONE to
++     * enforce guest guard pages: retry with those pages accessible.
++     */
++    if (ret == -TARGET_EFAULT && mmap_guard_open_all()) {
++        ret = do_syscall1(cpu_env, num, arg1, arg2, arg3, arg4,
++                          arg5, arg6, arg7, arg8);
++    }
+ 
+     if (unlikely(qemu_loglevel_mask(LOG_STRACE))) {
+         print_syscall_ret(cpu_env, num, ret, arg1, arg2,
+diff --git a/linux-user/user-mmap.h b/linux-user/user-mmap.h
+index dfc4477..e10d5c4 100644
+--- a/linux-user/user-mmap.h
++++ b/linux-user/user-mmap.h
+@@ -19,6 +19,7 @@
+ #define LINUX_USER_USER_MMAP_H
+ 
+ #include "user/mmap.h"
++#include "exec/mmu-access-type.h"
+ 
+ /*
+  * Guest parameters for the ADDR_COMPAT_LAYOUT personality
+@@ -42,6 +43,9 @@ extern abi_ulong task_unmapped_base;
+ extern abi_ulong elf_et_dyn_base;
+ 
+ abi_long target_madvise(abi_ulong start, abi_ulong len_in, int advice);
++bool mmap_guard_open(abi_ulong addr, MMUAccessType access_type);
++bool mmap_guard_open_all(void);
++void mmap_guard_close(void);
+ 
+ abi_ulong target_shmat(CPUArchState *cpu_env, int shmid,
+                        abi_ulong shmaddr, int shmflg);

@@ -1,0 +1,132 @@
+linux-user/mmap: filkartlegginger når vertssidene er større enn gjestesidene
+
+1. mmap_frag() skrev fragmentet rett inn i en eksisterende vertsside. Er den
+   filbasert forbi slutten av fila (ld.so kartlegger hele biblioteket før den
+   legger segmentene oppå), gir skrivingen EFAULT, og glibc melder "failed to
+   map segment from shared object". Da byttes vertssiden ut med en anonym kopi.
+   Kopieringen går gjennom et rør, så en feil blir EFAULT i stedet for SIGBUS.
+2. MAP_SHARED med filoffset som ikke er justert til vertssiden ble avvist med
+   EINVAL. For en fil som er åpnet skrivebeskyttet kan kartleggingen aldri
+   skrive tilbake, så den emuleres som MAP_PRIVATE (SQL Server sine .sfp-filer).
+
+--- a/linux-user/mmap.c
++++ b/linux-user/mmap.c
+@@ -322,8 +322,69 @@
+         } else if (errno != EINTR) {
+             /* Error */
+             return false;
++        }
++    }
++}
++
++/*
++ * Copy memory without risking SIGBUS, e.g. for file-backed host pages
++ * that extend beyond EOF.  Data is passed through a pipe so that a fault
++ * on either side is reported as EFAULT instead of delivering a signal.
++ * Returns false on fault.
++ */
++static bool mmap_frag_safe_copy(void *dst, const void *src, size_t len)
++{
++    int fds[2];
++    bool ok = true;
++
++    if (pipe2(fds, O_CLOEXEC | O_NONBLOCK) < 0) {
++        return false;
++    }
++    while (ok && len) {
++        size_t n = MIN(len, TARGET_PAGE_SIZE);
++        ok = write(fds[1], src, n) == n && read(fds[0], dst, n) == n;
++        dst += n;
++        src += n;
++        len -= n;
++    }
++    close(fds[0]);
++    close(fds[1]);
++    return ok;
++}
++
++/*
++ * Replace the host page at @real_start with a private anonymous page,
++ * preserving the contents of valid guest pages outside [start, last]
++ * where those can be read.  Needed when host pages are larger than
++ * guest pages and the existing host page is file-backed beyond EOF:
++ * writing the fragment into it would fault.
++ */
++static bool mmap_frag_make_anon(abi_ulong real_start, abi_ulong start,
++                                abi_ulong last, int host_page_size)
++{
++    void *host_start = g2h_untagged(real_start);
++    g_autofree char *save = g_malloc0(host_page_size);
++    void *p;
++
++    mprotect(host_start, host_page_size, PROT_READ);
++    for (abi_ulong a = real_start; a < real_start + host_page_size;
++         a += TARGET_PAGE_SIZE) {
++        if ((a >= start && a <= last) || !(page_get_flags(a) & PAGE_VALID)) {
++            continue;
+         }
++        if (!mmap_frag_safe_copy(save + (a - real_start), g2h_untagged(a),
++                                 TARGET_PAGE_SIZE)) {
++            memset(save + (a - real_start), 0, TARGET_PAGE_SIZE);
++        }
+     }
++
++    p = mmap(host_start, host_page_size, PROT_READ | PROT_WRITE,
++             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
++    if (p != host_start) {
++        return false;
++    }
++    memcpy(host_start, save, host_page_size);
++    return true;
+ }
+ 
+ /*
+@@ -399,10 +460,24 @@
+ 
+     /* Read or zero the new guest pages. */
+     if (flags & MAP_ANONYMOUS) {
+-        memset(g2h_untagged(start), 0, last - start + 1);
++        g_autofree void *zero = g_malloc0(last - start + 1);
++        if (!mmap_frag_safe_copy(g2h_untagged(start), zero,
++                                 last - start + 1)) {
++            if (!mmap_frag_make_anon(real_start, start, last,
++                                     host_page_size)) {
++                return false;
++            }
++            host_prot_old = PROT_READ | PROT_WRITE;
++        }
+     } else if (!mmap_pread(fd, g2h_untagged(start), last - start + 1,
+                            offset, true)) {
+-        return false;
++        if (errno != EFAULT
++            || !mmap_frag_make_anon(real_start, start, last, host_page_size)
++            || !mmap_pread(fd, g2h_untagged(start), last - start + 1,
++                           offset, true)) {
++            return false;
++        }
++        host_prot_old = PROT_READ | PROT_WRITE;
+     }
+ 
+     /* Put final protection */
+@@ -829,8 +904,19 @@
+          * This carries none of semantics required of MAP_SHARED.
+          */
+         if (misaligned_offset && (flags & MAP_TYPE) != MAP_PRIVATE) {
+-            errno = EINVAL;
+-            return -1;
++            int fd_flags = fcntl(fd, F_GETFL);
++
++            /*
++             * A shared mapping of a file opened read-only can never write
++             * back, so a private copy only differs in not seeing later
++             * changes to the file by others.  Accept that rather than fail.
++             */
++            if ((flags & MAP_TYPE) != MAP_SHARED || fd_flags < 0
++                || (fd_flags & O_ACCMODE) != O_RDONLY) {
++                errno = EINVAL;
++                return -1;
++            }
++            flags = (flags & ~MAP_TYPE) | MAP_PRIVATE;
+         }
+     }
+ 

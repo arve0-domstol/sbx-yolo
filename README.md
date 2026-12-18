@@ -310,6 +310,31 @@ sbx policy log               # se blokkerte nettverkskall
 sbx skills ls                # skills som deles med sandkassene
 ```
 
+### x86-64-containere (f.eks. SQL Server)
+
+Sandkassene er ARM64 med 16 KiB minnesider. `linux/amd64`-images, som SQL Server
+(`mcr.microsoft.com/mssql/server` finnes bare for x86-64), kjøres derfor med QEMU.
+Standard-QEMU, f.eks. fra `tonistiigi/binfmt`, feiler med 16 KiB-sider allerede på
+`apt-get` (`failed to map segment from shared object`).
+[hooks/50-qemu-x86_64.sh](hooks/50-qemu-x86_64.sh) bygger QEMU med patchene i
+[qemu/patcher/](qemu/patcher/) inn i template-en. `sbx-copilot`, `sbx-shell`, `sbx-pi` og
+`sbx-vscode` slår den på når de oppretter en sandkasse: containeren `sbx-binfmt-x86_64`
+(`--restart always`) registrerer den som binfmt-handler hver gang sandkassen starter.
+
+```sh
+docker run --rm --platform linux/amd64 alpine uname -m   # x86_64
+docker logs sbx-binfmt-x86_64                             # registreringen
+docker rm -f sbx-binfmt-x86_64                            # slå av emuleringen
+```
+
+- Sandkasser som er opprettet før template-en fikk hooken, må opprettes på nytt.
+- Emulert kode er tregere. Med Lovisas database på en M5 Pro svarer SQL Server etter om lag
+  30 sekunder, kald oppstart med tomt volum og alle migrasjoner tar knapt 4 minutter, og varm
+  oppstart tar 45 sekunder.
+- Patchene løser fem problemer: filkartlegginger som ikke er 16 KiB-justert, adresser over
+  47 bit, manglende Linux AIO (`io_submit`), `trapno` i signalkonteksten, og vaktsider
+  (`PROT_NONE`) som deler vertsside med brukbart minne. Detaljene står øverst i hver patch.
+
 ## Tilpasse oppsettet
 
 Etter endringer i `init/` eller `hooks/` kjører du `sbx-bygg-base` på nytt. Endringer i
@@ -328,6 +353,7 @@ skills, secrets og policy gjelder uten nytt bygg.
 | nettverksregler             | [hooks/20-policy.sh](hooks/20-policy.sh): generell TCP-tilgang og GitHub-hviteliste. `SBX_GLOBAL_DENY_PUSH=1` gir global push-blokkering |
 | skrivetilgang mot GitHub    | [policy/github-hviteliste.txt](policy/github-hviteliste.txt), deretter `sbx-github-policy` (ikke nytt bygg) |
 | VS Code Server i base       | [hooks/60-vscode.sh](hooks/60-vscode.sh) (hoppes over hvis `code` mangler på verten) |
+| x86-64-emulering (QEMU)     | [qemu/](qemu/) og [hooks/50-qemu-x86_64.sh](hooks/50-qemu-x86_64.sh), se [x86-64-containere](#x86-64-containere-feks-sql-server) |
 | egne kommandoer i base      | [hooks/90-ekstra.sh](hooks/90-ekstra.sh), eller nye `hooks/NN-navn.sh` |
 
 Hooks kjøres **på verten** i alfabetisk rekkefølge. `SBX_BUILD_NAME` og variablene fra
@@ -355,6 +381,7 @@ lib/felles.sh       laster config og felles hjelpefunksjoner
 lib/sandkasse.sh    felles argumenter, navngiving og oppretting for sbx-copilot/sbx-shell/sbx-pi
 init/               kopieres inn i byggesandkassen (root.sh, mise.sh, dotfiles.sh, jira.sh, pi.sh, files/)
 hooks/              kjøres på verten under bygging
+qemu/               patchet qemu-x86_64 for x86-64-containere (bygges av hooks/50-qemu-x86_64.sh)
 fish/sbx.fish       fish-integrasjon for verten
 config.env          felles variabler
 install.sh          installasjon på verten

@@ -1,0 +1,27 @@
+linux-user/i386: rapporter trapno i sigcontext
+
+cpu_exec() nullstiller exception_index før signalet leveres, så gjesten fikk
+trapno = -1. Wine og SQLPAL behandler bare SIGSEGV med trapno 14 som sidefeil,
+og utvider ellers ikke stakken når en vaktside berøres.
+
+--- a/linux-user/i386/cpu_loop.c
++++ b/linux-user/i386/cpu_loop.c
+@@ -319,8 +319,18 @@
+             EXCP_DUMP(env, "qemu: unhandled CPU exception 0x%x - aborting\n",
+                       trapnr);
+             abort();
++        }
++        /*
++         * cpu_exec() has reset exception_index, but setup_sigcontext()
++         * reports it as sigcontext.trapno.  Programs such as Wine and SQL
++         * Server's SQLPAL only treat SIGSEGV as a page fault (e.g. to grow
++         * the stack on a guard page) when trapno is 14, as on real hardware.
++         */
++        if (trapnr >= 0 && trapnr < 32) {
++            cs->exception_index = trapnr;
+         }
+         process_pending_signals(env);
++        cs->exception_index = -1;
+     }
+ }
+ 

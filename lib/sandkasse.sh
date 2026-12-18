@@ -147,4 +147,14 @@ sikre_sandkasse() {
     sbx policy deny network --sandbox "$NAVN" github.com \
       --method POST --path '/**/git-receive-pack' >/dev/null
   fi
+
+  aktiver_qemu
+}
+
+# Slår på x86-64-emulering fra hooks/50-qemu-x86_64.sh, hvis template-en har den.
+# Docker-tilstanden følger ikke template-en, men overlever omstart av sandkassen.
+aktiver_qemu() {
+  # shellcheck disable=SC2016 # $A ekspanderes i sandkassen
+  sbx exec "$NAVN" sh -c 'A=/usr/local/lib/sbx-qemu/aktiver; [ ! -x "$A" ] || exec "$A"' \
+    || advarsel "klarte ikke å slå på x86-64-emulering i $NAVN (se README.md)"
 }

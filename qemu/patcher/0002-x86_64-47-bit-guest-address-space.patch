@@ -1,0 +1,65 @@
+linux-user/x86_64: 47-biters adresserom for gjesten
+
+ARM64-verter med 48-biters adresserom gir gjesten adresser over 2^47, som
+x86-64-programmer behandler som ikke-kanoniske (SQL Server fortegnsutvider dem).
+Reserver derfor 2^47 som standard, kjør uten vsyscall-siden (moderne libc bruker
+den ikke) og start mmap-søket høyt i adresserommet, slik kjernen gjør: SQLPAL
+avviser kartlegginger under 0x400000000000.
+
+--- a/linux-user/main.c
++++ b/linux-user/main.c
+@@ -845,6 +845,15 @@
+     } else if (HOST_LONG_BITS == 64 && TARGET_VIRT_ADDR_SPACE_BITS <= 32) {
+         /* MAX_RESERVED_VA + 1 is a large power of 2, so is aligned. */
+         reserved_va = max_reserved_va;
++#ifdef TARGET_X86_64
++    } else if (HOST_LONG_BITS == 64) {
++        /*
++         * Keep guest addresses within the 47-bit x86-64 user address space.
++         * Hosts with a 48-bit address space would otherwise hand out
++         * addresses that x86-64 programs treat as non-canonical.
++         */
++        reserved_va = max_reserved_va;
++#endif
+     }
+     if (reserved_va != 0) {
+         guest_addr_max = reserved_va;
+--- a/linux-user/x86_64/elfload.c
++++ b/linux-user/x86_64/elfload.c
+@@ -32,8 +32,12 @@
+      */
+     if (reserved_va != 0 &&
+         TARGET_VSYSCALL_PAGE + TARGET_PAGE_SIZE - 1 > reserved_va) {
+-        error_report("Cannot allocate vsyscall page");
+-        exit(EXIT_FAILURE);
++        /*
++         * The vsyscall page lies outside the reserved guest space.
++         * Modern libc does not use it, so run without it, as on hosts
++         * booted with vsyscall=none.
++         */
++        return true;
+     }
+     page_set_flags(TARGET_VSYSCALL_PAGE,
+                    TARGET_VSYSCALL_PAGE | ~TARGET_PAGE_MASK,
+--- a/linux-user/x86_64/target_mman.h
++++ b/linux-user/x86_64/target_mman.h
+@@ -7,10 +7,17 @@
+  * TASK_SIZE_LOW              DEFAULT_MAP_WINDOW
+  * DEFAULT_MAP_WINDOW         ((1UL << 47) - PAGE_SIZE)
+  */
++/*
++ * The kernel allocates top-down from just below the stack, so mappings
++ * normally lie in the upper part of the 47-bit address space.  QEMU
++ * allocates bottom-up, so start high: some programs (e.g. SQL Server's
++ * SQLPAL) reject mappings below 0x400000000000.
++ */
+ #define TASK_UNMAPPED_BASE \
+-    TARGET_PAGE_ALIGN((1ull << TARGET_VIRT_ADDR_SPACE_BITS) / 3)
++    TARGET_PAGE_ALIGN((1ull << TARGET_VIRT_ADDR_SPACE_BITS) / 4 * 3)
+ 
+ /* arch/x86/include/asm/elf.h */
+-#define ELF_ET_DYN_BASE       (TASK_UNMAPPED_BASE * 2)
++#define ELF_ET_DYN_BASE \
++    (TARGET_PAGE_ALIGN((1ull << TARGET_VIRT_ADDR_SPACE_BITS) / 3) * 2)
+ 
+ #include "../generic/target_mman.h"

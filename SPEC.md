@@ -88,8 +88,14 @@ sbx/
 │   ├── 10-skills.sh         #   00–49: før init-scriptene
 │   ├── 20-policy.sh
 │   ├── 30-jira.sh           #   spør etter Jira-token hvis det mangler
-│   ├── 60-vscode.sh         #   50–99: etter init-scriptene; VS Code Server for vertens VS Code-versjon
+│   ├── 50-qemu-x86_64.sh    #   50–99: etter init-scriptene; patchet qemu-x86_64 i template-en
+│   ├── 60-vscode.sh         #   VS Code Server for vertens VS Code-versjon
 │   └── 90-ekstra.sh         #   vilkårlige `sbx exec`/`sbx cp`
+├── qemu/                    # x86-64-emulering for ARM64-sandkasser med 16 KiB-sider
+│   ├── Dockerfile           # bygger statisk qemu-x86_64 10.2.3 med patchene
+│   ├── patcher/             # patcher mot QEMU, med forklaring øverst i hver
+│   ├── registrer.sh         # entrypoint: registrerer binfmt-handleren og venter
+│   └── aktiver.sh           # kjøres i nye sandkasser: laster imaget, starter containeren
 ├── fish/
 │   └── sbx.fish             # abbr/completion for verten (sbx-copilot, sbx-shell, …)
 └── config.env               # felles variabler (se under)
@@ -228,7 +234,12 @@ sbx-pi      [katalog] [--navn NAVN] [--mount] [--ingen-push] [--base TEMPLATE] [
   ```sh
   sbx create --pull never -t "$SBX_BASE_REPO:latest" --name "$navn" --clone "$SBX_AGENT" "$katalog"  # uten --clone med --mount
   sbx policy deny network --sandbox "$navn" github.com --method POST --path '/**/git-receive-pack'  # kun med --ingen-push
+  sbx exec "$navn" /usr/local/lib/sbx-qemu/aktiver  # hvis template-en har x86-64-emulering
   ```
+- `aktiver` laster imaget fra [hooks/50-qemu-x86_64.sh](hooks/50-qemu-x86_64.sh) og starter
+  `sbx-binfmt-x86_64` med `--restart always`. Docker-tilstanden i byggesandkassen følger
+  ikke med `sbx template save`, men den overlever omstart av en sandkasse, så det holder å
+  aktivere én gang. Feiler det, advarer `sikre_sandkasse` og fortsetter.
 - deretter:
   - `sbx-copilot`: `sbx run -e COPILOT_ALLOW_ALL=true --name "$navn" [-- agent-argumenter]`
   - `sbx-shell`: `sbx exec -it -e COPILOT_ALLOW_ALL=true "$navn" fish` (eller `-- kommando`).
