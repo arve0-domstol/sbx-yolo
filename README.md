@@ -37,10 +37,18 @@ Bruker du ikke fish, legg `bin/` i `PATH` selv:
 export PATH="$HOME/git/sbx-yolo/bin:$PATH"
 ```
 
-Første gang `sbx-bygg-base` kjøres uten en global GitHub-secret, gjenbruker den
-automatisk det aktive `gh`-tokenet for `github.com` hvis du er innlogget.
-En eksisterende GitHub-secret beholdes. Tokenet lagres på verten og havner
-ikke i sandkassen.
+Første gang `sbx-bygg-base` kjøres uten en global GitHub-secret, lagrer den
+`gh auth token` som kommando-secret (`sbx secret set github --command …`) hvis
+du er innlogget med `gh`. sbx kjører kommandoen på verten og henter tokenet på
+nytt hvert 55. minutt, og `gh` fornyer tokenet selv når det utløper. Tokenet
+havner ikke i sandkassen. En eksisterende GitHub-secret beholdes.
+
+Har du en eldre secret med et fast `gh`-token som nå utløper (`gh auth status`
+viser «Expiring token»), bytt den til kommando:
+
+```sh
+sbx secret rm github -f && sbx-bygg-base
+```
 
 Vil du heller bruke en fin-granulert PAT med mindre tilgang, eller har du ikke
 en aktiv `gh`-innlogging, kan du sette secreten selv:
@@ -66,10 +74,12 @@ sbx-bygg-base
 
 ### GitHub Packages (Gradle)
 
-Kjør `mise build` som vanlig i nye sandkasser. `sbx-bygg-base` gjenbruker
-det aktive `gh`-tokenet hvis det har `read:packages`. Ellers spør den etter
-et klassisk PAT med `read:packages` (Enter hopper over). Tokenet blir på verten
-og må ha tilgang til pakkene, inkludert SSO-godkjenning der det kreves.
+Kjør `mise build` som vanlig i nye sandkasser. Har det aktive `gh`-tokenet
+`read:packages` (`gh auth refresh -s read:packages`), lagrer `sbx-bygg-base`
+`gh auth token` som kommando-secret, slik at tokenet fornyes automatisk. Et
+eldre fast `gh`-token byttes ut automatisk. Ellers spør den etter et klassisk
+PAT med `read:packages` (Enter hopper over). Tokenet blir på verten og må ha
+tilgang til pakkene, inkludert SSO-godkjenning der det kreves.
 
 Får du `401` i en eldre sandkasse, fjern en eventuell gammel `GITHUB_TOKEN`
 fra `~/.gradle/gradle.properties` og opprett sandkassen fra den oppdaterte basen.

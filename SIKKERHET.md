@@ -120,6 +120,20 @@ inkludert webhooks, collaborators og workflows.
 sbx secret set github    # lim inn tokenet
 ```
 
+Skjemaet kan fylles ut på forhånd med URL-parametre (GitHub har ikke API for å lage
+fin-granulerte PAT). Bytt `target_name` med eieren av repoene:
+
+```text
+https://github.com/settings/personal-access-tokens/new?name=sbx-yolo&target_name=domstolene&expires_in=90&contents=write&pull_requests=write&actions=read&checks=read&statuses=read&issues=read
+```
+
+Velg repoene under «Only select repositories», generer og lim inn med `sbx secret set github -f`.
+Gjenta når tokenet utløper.
+
+Standardoppsettet (`sbx-bygg-base` uten egen secret) bruker i stedet `gh auth token` som
+kommando-secret. Det fornyes automatisk og tokenet blir på verten, men har alle
+`gh`-scopene dine (typisk `repo` og `workflow`), altså tilgang til alle repo og workflows.
+
 Uten Workflows-rettighet avviser GitHub push som endrer `.github/workflows/`. Med disse
 rettighetene kan heller ikke GraphQL gjøre mer enn hvitelisten i praksis åpner for.
 

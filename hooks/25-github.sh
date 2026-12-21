@@ -4,9 +4,15 @@ set -euo pipefail
 # shellcheck source=../lib/felles.sh
 source "$SBX_DIR/lib/felles.sh"
 
-ANTALL=$(sbx secret ls --json --global --service github |
-  jq '[.secrets[]? | select(.name == "github" and .type == "service")] | length')
-[ "$ANTALL" -eq 0 ] || exit 0
+SECRET=$(sbx secret ls --json --global --service github |
+  jq -c '[.secrets[]? | select(.name == "github" and .type == "service")] | first // empty')
+if [ -n "$SECRET" ]; then
+  # Faste verdier har feltet "secret"; kommando-secrets har det ikke.
+  if jq -e 'has("secret")' <<<"$SECRET" >/dev/null; then
+    info "Global GitHub-secret er en fast verdi. Er det et gh-token som utløper, bytt med: sbx secret rm github -f && sbx-bygg-base"
+  fi
+  exit 0
+fi
 
 if ! command -v gh >/dev/null ||
   ! gh auth status --hostname github.com --active >/dev/null 2>&1; then
@@ -14,7 +20,7 @@ if ! command -v gh >/dev/null ||
   exit 0
 fi
 
-TOKEN=$(gh auth token --hostname github.com) || feil "klarte ikke å hente GitHub-token fra gh"
-[ -n "$TOKEN" ] || feil "gh returnerte et tomt GitHub-token"
-printf '%s\n' "$TOKEN" | sbx secret set github --no-input
-info "Global GitHub-secret satt opp fra aktiv gh-innlogging"
+# sbx kjører kommandoen på verten og fornyer verdien; gh fornyer tokenet selv når det utløper.
+sbx secret set github --no-input --refresh 55m \
+  --command "$(printf '%q' "$(command -v gh)") auth token --hostname github.com"
+info "Global GitHub-secret hentes fra aktiv gh-innlogging (gh auth token)"
