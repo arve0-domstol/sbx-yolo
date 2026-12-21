@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Revisjon etter en agent-økt: nettverkslogg, agentens verktøykall og Jira-endringer (se lib/revisjon.py).
+set -euo pipefail
+# shellcheck source=../lib/felles.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/felles.sh"
+exec python3 "$SBX_DIR/lib/revisjon.py" "$@"

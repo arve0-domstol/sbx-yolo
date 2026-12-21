@@ -104,13 +104,19 @@ Jira settes opp av `sbx-bygg-base` ut fra `JIRA_SITE`, `JIRA_LOGIN` og
 - [hooks/20-policy.sh](hooks/20-policy.sh) kjører `sbx-jira-policy`, som blokkerer
   alle kall mot `api.atlassian.com` utenom [policy/jira-hviteliste.txt](policy/jira-hviteliste.txt):
   søke (`jira issue list`), lese (`jira issue view`), kommentere
-  (`jira issue comment add`), endre felter (`jira issue edit`, men ikke
-  assignee med `-a`) og `jira me`. Endringer i lista gjelder etter
-  `sbx-jira-policy`, uten nytt bygg.
+  (`jira issue comment add`), endre kommentarer (`jira-kommentar-endre`), endre
+  felter (`jira issue edit`, men ikke assignee med `-a`) og `jira me`. Endringer
+  i lista gjelder etter `sbx-jira-policy`, uten nytt bygg.
+- JiraCLI kan ikke endre kommentarer, så sandkassen har
+  [jira-kommentar-endre](init/files/.local/bin/jira-kommentar-endre)
+  (`jira-kommentar-endre SAK` lister, `jira-kommentar-endre SAK ID < tekst` endrer).
+  Den nekter å endre andres kommentarer, men policyen kan ikke håndheve det.
+  Sjekk med `sbx-revisjon` i etterkant (se [SIKKERHET.md](SIKKERHET.md#revisjon-etter-en-økt)).
 
 ```sh
 sbx-jira-secret          # lagre/bytt Jira-token (spør skjult, sjekkes mot Jira først)
 sbx-jira-policy --vis    # vis endringer i Jira-policyen uten å gjøre dem
+sbx-revisjon <sandkasse> # hva agenten gjorde i Jira, nettverk og verktøykall (spør skjult etter token)
 ```
 
 Lag tokenet i [webgrensesnittet](https://id.atlassian.com/manage-profile/security/api-tokens)
@@ -386,6 +392,7 @@ bin/sbx-shell       fish/kommando i samme sandkasse
 bin/sbx-pi          pi (llama.cpp) i samme sandkasse
 bin/sbx-vscode      VS Code (Remote - SSH) mot samme sandkasse
 bin/sbx-github-policy  synkroniserer GitHub-hvitelisten til sbx policy
+bin/sbx-revisjon    revisjon etter en økt: Jira-endringer, nettverkslogg og agentens verktøykall
 policy/             hviteliste for skrivekall mot GitHub
 lib/felles.sh       laster config og felles hjelpefunksjoner
 lib/sandkasse.sh    felles argumenter, navngiving og oppretting for sbx-copilot/sbx-shell/sbx-pi

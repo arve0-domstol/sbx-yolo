@@ -62,6 +62,7 @@ sbx/
 │   ├── sbx-github-policy    # synkroniserer policy/github-hviteliste.txt til sbx policy
 │   ├── sbx-jira-policy      # synkroniserer policy/jira-hviteliste.txt til sbx policy
 │   ├── sbx-jira-secret      # lagrer Jira-token som custom secret (spør skjult)
+│   ├── sbx-revisjon         # revisjon etter en økt: Jira, sbx policy log og agentens verktøykall
 │   └── sbx-vscode           # VS Code (Remote - SSH) mot samme sandkasse
 ├── policy/
 │   ├── github-hviteliste.txt  # tillatte skrivekall mot GitHub
@@ -71,6 +72,7 @@ sbx/
 │   ├── github_policy.py     # implementasjonen av sbx-github-policy (og felles synkronisering)
 │   ├── jira_policy.py       # implementasjonen av sbx-jira-policy
 │   ├── jira.sh              # Jira-konstanter: stub/plassholder for Basic-auth via proxyen
+│   ├── revisjon.py          # implementasjonen av sbx-revisjon
 │   └── sandkasse.sh         # felles argumenter, navngiving og oppretting
 ├── init/                    # kopieres inn i sandkassen og kjøres der
 │   ├── root.sh              # kjøres som root: apt, fish, chsh
@@ -83,7 +85,8 @@ sbx/
 │       ├── .config/fish/config.fish       - sandkasse-variant av lokal konfigurasjon
 │       ├── .config/fish/conf.d/abbr.fish  - abbr fra vertens fish-konfig
 │       ├── .config/fish/functions/copilot.fish - copilot alltid med --yolo
-│       └── .config/git/config             - globale standarder, slik som push.autoSetupRemote=true og core.quotepath=false
+│       ├── .config/git/config             - globale standarder, slik som push.autoSetupRemote=true og core.quotepath=false
+│       └── .local/bin/jira-kommentar-endre - endre egne Jira-kommentarer (JiraCLI kan bare legge til)
 ├── hooks/                   # kjøres på VERTEN under sbx-bygg-base, i alfabetisk rekkefølge
 │   ├── 10-skills.sh         #   00–49: før init-scriptene
 │   ├── 20-policy.sh

@@ -51,3 +51,11 @@ complete -c sbx-github-policy -l vis -d 'Vis endringene uten å gjøre dem'
 complete -c sbx-github-policy -l fjern -d 'Fjern alle styrte regler'
 complete -c sbx-github-policy -l sandbox -x -a '(__sbx_sandkasser)' -d 'Kun for én sandkasse'
 complete -c sbx-github-policy -s h -l help -d 'Vis hjelp'
+
+complete -c sbx-revisjon -f
+complete -c sbx-revisjon -a '(__sbx_sandkasser)' -d 'Sandkasse'
+complete -c sbx-revisjon -l siden -x -d 'Start på tidsrommet (30m, 6h, 2d, dato)'
+complete -c sbx-revisjon -l alle -d 'Vis alle verktøykall'
+complete -c sbx-revisjon -l uten-jira -d 'Hopp over Jira'
+complete -c sbx-revisjon -l jql -x -d 'Ekstra JQL-filter'
+complete -c sbx-revisjon -s h -l help -d 'Vis hjelp'

@@ -17,4 +17,7 @@ GET /ex/jira/*/rest/api/3/myself                # jira me
 GET /ex/jira/*/rest/api/3/search/jql            # søke: jira issue list
 GET /ex/jira/*/rest/api/3/issue/*               # lese: jira issue view
 POST /ex/jira/*/rest/api/2/issue/*/comment      # kommentere: jira issue comment add
+# Policyen ser ikke hvem som skrev kommentaren. jira-kommentar-endre nekter å
+# endre andres kommentarer, men agenten kan omgå det; sjekk med sbx-revisjon.
+PUT /ex/jira/*/rest/api/2/issue/*/comment/*     # endre kommentar: jira-kommentar-endre
 PUT /ex/jira/*/rest/api/2/issue/*               # endre felter: jira issue edit (ikke -a, assignee)

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Endrer en Jira-kommentar (JiraCLI kan bare legge til). Bruker JiraCLI-konfigen;
+# api_token der er en stub som sbx-proxyen bytter ut (se lib/jira.sh i sbx-yolo).
+set -euo pipefail
+
+bruk() {
+  cat <<HJELP
+Bruk:
+  jira-kommentar-endre SAK            list kommentarene på saken (id, opprettet, forfatter)
+  jira-kommentar-endre SAK ID [FIL]   erstatt teksten i kommentar ID med FIL (eller stdin)
+
+Teksten er Jira wiki markup, som i 'jira issue comment add'. Endre bare
+kommentarer du selv har lagt til i denne oppgaven. Kommentarer skrevet av
+andre blir avvist. Alle endringer kan revideres fra verten med sbx-revisjon.
+HJELP
+}
+
+feil() { printf 'feil: %s\n' "$*" >&2; exit 1; }
+
+case "${1:-}" in
+  -h|--help) bruk; exit 0 ;;
+  "") bruk >&2; exit 1 ;;
+esac
+SAK="$1"
+ID="${2:-}"
+[[ "$SAK" =~ ^[A-Za-z][A-Za-z0-9_]*-[0-9]+$ ]] || feil "ugyldig saksnøkkel: $SAK"
+[ -z "$ID" ] || [[ "$ID" =~ ^[0-9]+$ ]] || feil "ugyldig kommentar-id: $ID"
+
+KONFIG="${JIRA_CONFIG_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/.jira/.config.yml}"
+[ -f "$KONFIG" ] || feil "fant ikke $KONFIG (er Jira satt opp i sandkassen?)"
+verdi() { sed -n "s/^$1: *\"\{0,1\}\([^\"]*\)\"\{0,1\} *$/\1/p" "$KONFIG" | head -1; }
+SERVER="$(verdi server)"
+LOGIN="$(verdi login)"
+STUB="$(verdi api_token)"
+[ -n "$SERVER" ] && [ -n "$LOGIN" ] && [ -n "$STUB" ] || feil "mangler server/login/api_token i $KONFIG"
+
+api() {
+  curl -fsS -u "$LOGIN:$STUB" -H 'Accept: application/json' "$@"
+}
+
+MEG="$(api "$SERVER/rest/api/3/myself" | jq -r .accountId)"
+KOMMENTARER="$(api "$SERVER/rest/api/3/issue/$SAK?fields=comment" \
+  | jq -c '[.fields.comment.comments[] | {id, forfatter: .author.accountId, navn: .author.displayName, created}]')"
+
+if [ -z "$ID" ]; then
+  jq -r --arg meg "$MEG" '.[] | [.id, .created, .navn + (if .forfatter == $meg then " (deg)" else "" end)] | @tsv' <<<"$KOMMENTARER"
+  exit 0
+fi
+
+FORFATTER="$(jq -r --arg id "$ID" '.[] | select(.id == $id) | .forfatter' <<<"$KOMMENTARER")"
+[ -n "$FORFATTER" ] || feil "fant ikke kommentar $ID på $SAK"
+[ "$FORFATTER" = "$MEG" ] || feil "kommentar $ID er skrevet av en annen, endrer den ikke"
+
+TEKST="$(cat "${3:--}")"
+[ -n "$TEKST" ] || feil "tom tekst"
+jq -n --arg body "$TEKST" '{body: $body}' \
+  | api -X PUT -H 'Content-Type: application/json' --data-binary @- \
+    "$SERVER/rest/api/2/issue/$SAK/comment/$ID" >/dev/null
+echo "Endret kommentar $ID på $SAK"
